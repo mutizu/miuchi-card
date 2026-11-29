@@ -101,7 +101,7 @@ function parseAction(raw) {
     const s = norm(raw).replace(/Ｘ/g, 'X').replace(/[（(][^（()）]*[）)]$/, '').trim().replace(/する$/, '');
     let m;
     // 「〜をN回」「〜をX回」（X＝このターンに使ったカードの枚数）
-    if ((m = s.match(/^(.+)を(\d+|X)回$/))) {
+    if ((m = s.match(/^(.+)を(\d+|X)回$/)) || (m = s.match(/^(.+?)\s*[×✕*](\d+|X)$/))) {
         const inner = parseAction(m[1]);
         if (!inner) return null;
         return { ...inner, repeat: m[2] === 'X' ? 'X' : +m[2] };
