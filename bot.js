@@ -13,6 +13,7 @@ function cloneState(s) {
         rng: E.mulberry32((s.rng() * 4294967296) >>> 0),
         events: [],
         pending: s.pending.map(p => ({ ...p })),
+        history: (s.history || []).slice(),
         players: s.players.map(p => ({
             ...p,
             deck: p.deck.slice(),
@@ -67,7 +68,7 @@ function cardPlays(s, pi, card, free) {
     const out = [];
     const choices = d.modes ? d.modes.map((_, i) => i) : [null];
     for (const choice of choices) {
-        const t = E.validTargets(s, pi, card.id, d.type === '人' ? card.uid : null, choice);
+        const t = E.validTargets(s, pi, card.id, card.uid, choice);
         const extra = choice === null ? {} : { choice };
         const sel = d.modes ? d.modes[choice].target : d.target;
         const need = sel && t ? Math.min(sel.n || 1, t.length) : 0;

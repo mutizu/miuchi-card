@@ -113,7 +113,16 @@ function parseAction(raw) {
         if (!inner) return null;
         return { ...inner, repeat: m[2] === 'X' ? 'X' : +m[2] };
     }
+    // 「Xが5以上なら〜」… X がその数以上のときだけ
+    if ((m = s.match(/^Xが(\d+)以上(?:の時|のとき|なら)?(.+)$/))) {
+        const inner = parseAction(m[2]);
+        return inner ? { op: 'ifX', min: +m[1], inner } : null;
+    }
     if ((m = s.match(/^カードを(\d+)枚引く$/))) return { op: 'draw', n: +m[1] };
+    if ((m = s.match(/^「(.+?)」を(?:(\d+)枚)?手札に加える$/))) return { op: 'addHand', token: m[1], n: m[2] ? +m[2] : 1 };
+    if (/^手札(?:から|の)1枚をシールドに置く$/.test(s)) return { op: 'handToShield', sel: { side: 'me', mode: 'handChoose', phrase: '手札の1枚' } };
+    // リリースN … 自分の捨て札から、コストN以下の人を1体出す（コストの大きいものから。同じならランダム）
+    if ((m = s.match(/^リリース(\d+)(?:を1回(?:行う)?)?$/))) return { op: 'release', n: +m[1] };
     if ((m = s.match(/^「(.+?)」を(?:(\d+)体)?出す$/))) return { op: 'summon', token: m[1], n: m[2] ? +m[2] : 1 };
     if ((m = s.match(/^(?:シールド|縄張り)を(\d+)枚増やす$/))) return { op: 'addTerritory', n: +m[1] };
     if ((m = s.match(/^相手の(?:シールド|縄張り)を(\d+)枚(?:削る|割る|ブレイク)$/))) return { op: 'breakOpp', n: +m[1] };
@@ -142,6 +151,15 @@ function parseEffects(text, type, errors) {
     for (const sentence of sentences) {
         let body = norm(sentence);
         let name = null, timing = null, m;
+        // 「X＝〜」は X の数え方の決まり（効果ではない）
+        if ((m = body.replace(/Ｘ/g, 'X').match(/^X\s*[=＝:]\s*(.+)$/))) {
+            const def = m[1].trim();
+            let mm;
+            if ((mm = def.match(/^この試合(?:中)?(?:に|で)?出た「?(.+?)」?(?:カード)?の枚数$/))) effects.xDef = { kind: 'played', match: mm[1], text: sentence };
+            else if (/^このターンに使ったカードの枚数/.test(def)) effects.xDef = { kind: 'turn', text: sentence };
+            else errors.push(`「${sentence}」: X の数え方が読めない（「この試合で出た〇〇カードの枚数」「このターンに使ったカードの枚数」など）`);
+            continue;
+        }
         if ((m = body.match(/^【(.+?)】\s*/))) { name = m[1]; body = body.slice(m[0].length); }
         if ((m = body.match(/^([^:]+?):\s*/)) && TIMINGS.includes(m[1])) { timing = m[1]; body = body.slice(m[0].length); }
         if ((m = body.match(/^使用時:\s*/))) { body = body.slice(m[0].length); }
@@ -232,12 +250,13 @@ function buildCards(csvText, hasImage = () => true) {
         };
         if (type === '人' && def.hp <= 0) errors.push('人の体力は1以上');
         def.effects = parseEffects(def.effectText, type, errors);
+        def.xDef = def.effects.xDef || null;
 
         // 選ぶ対象は1枚に1種類まで（2種類あると、どれを何に使うか画面で伝えられない）。
         // 同じ言い回しを2回書いたら同じ人に効く（「自分の人1体を+0/+3、自分の人1体に守護を与える」）
         // 「選択」のカードは、選んだ1つの中で1種類まで
         const chooseSel = actions => {
-            const ch = actions.filter(a => a.sel && a.sel.mode === 'choose');
+            const ch = actions.flatMap(a => (a.op === 'ifX' ? [a.inner] : [a])).filter(a => a.sel && (a.sel.mode === 'choose' || a.sel.mode === 'handChoose'));
             if (new Set(ch.map(a => a.sel.phrase)).size > 1) errors.push('選ぶ対象（〜1体）は1枚に1種類まで');
             return ch[0] ? ch[0].sel : null;
         };
@@ -265,7 +284,17 @@ function buildCards(csvText, hasImage = () => true) {
         if (!byName[c.name] || !c.inDeck) byName[c.name] = c.id;
     }
     for (const c of Object.values(cards)) {
-        for (const e of c.effects) for (const a of (e.modes ? e.modes.flatMap(md => md.actions) : e.actions)) {
+        for (const e of c.effects) for (const a0 of (e.modes ? e.modes.flatMap(md => md.actions) : e.actions)) {
+            const a = a0.op === 'ifX' ? a0.inner : a0;
+            if (a.op === 'addHand') {
+                const hid = cards[a.token] ? a.token : byName[a.token];
+                if (!hid) {
+                    const p = problems.find(p => p.id === c.id) || (problems.push({ id: c.id, name: c.name, line: c.line, errors: [] }), problems[problems.length - 1]);
+                    p.errors.push(`手札に加える「${a.token}」が cards.csv に無い`);
+                    a.tokenId = null;
+                } else a.tokenId = hid;
+                continue;
+            }
             if (a.op !== 'summon') continue;
             const tid = cards[a.token] ? a.token : byName[a.token];
             if (!tid || cards[tid].type !== '人') {
@@ -305,9 +334,10 @@ function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(
     for (const c of Object.values(cards)) {
         out[c.id] = {
             id: c.id, name: c.name, type: c.type, cost: c.cost, atk: c.atk, hp: c.hp,
-            keywords: c.keywords, effects: c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') })),
+            keywords: c.keywords, effects: [...(c.xDef ? [{ name: null, text: c.xDef.text }] : []), ...c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') }))],
             quote: c.quote, image: c.image ? imageUrl(c.image) : null,
             inDeck: c.inDeck, target: c.target ? c.target.phrase : null, targetCount: c.target ? (c.target.n || 1) : 0,
+            xDef: c.xDef ? { kind: c.xDef.kind, match: c.xDef.match || null } : null,
             modes: c.modes ? c.modes.map(md => ({ text: md.text, target: md.target ? md.target.phrase : null, targetCount: md.target ? (md.target.n || 1) : 0 })) : null,
         };
     }

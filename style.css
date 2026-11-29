@@ -293,3 +293,5 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   background: var(--accent); color: #fff; font-weight: 800; font-size: 13px;
   padding: 2px 8px; border-radius: 999px; border: 2px solid #fff; white-space: nowrap;
 }
+/* 手札の1枚を選ぶとき: 選べる札は緑の枠で浮かせる（出せる札の青と混ぜない） */
+.hand .card.targetable { box-shadow: 0 0 0 3px var(--ok) !important; border-color: var(--ok) !important; transform: translateY(-6px); }

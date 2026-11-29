@@ -74,6 +74,7 @@ function createGame({ cards, decks, names, first = 0, seed = Date.now(), rules =
         active: first,
         turn: 0,            // 全体のターン数
         pending: [],        // 割り込みの選択待ち（トリガー）
+        history: [],        // この試合で使った（出した）カードの id。両者ぶん、順に
         winner: null,       // 0 / 1 / 'draw'
         endReason: null,
         events: [],
@@ -258,6 +259,13 @@ function candidates(s, ctxSide, sel, selfUid) {
     return list.filter(u => hpLeft(u) > 0);
 }
 
+/** そのカードの X。カードに「X＝この試合で出た〇〇カードの枚数」があればそれ、なければこのターンに使ったカードの枚数（最低1） */
+function xValue(s, ctx) {
+    const d = ctx.cardId ? def(s, ctx.cardId) : null;
+    if (d && d.xDef && d.xDef.kind === 'played') return s.history.filter(id => def(s, id).name.includes(d.xDef.match)).length;
+    return Math.max(1, s.players[ctx.side].played || 0);
+}
+
 /** そのカード（「選択」なら choice 番目）の選ぶ対象 */
 function targetSel(d, choice) {
     if (!d.modes) return d.target;
@@ -268,6 +276,8 @@ function targetSel(d, choice) {
 function validTargets(s, side, cardId, selfUid = null, choice = null) {
     const sel = targetSel(def(s, cardId), choice);
     if (!sel) return null;
+    // 手札の1枚: 使うカード自身（selfUid）は選べない
+    if (sel.mode === 'handChoose') return s.players[side].hand.filter(c => c.uid !== selfUid).map(c => c.uid);
     return candidates(s, side, sel, selfUid).map(u => u.uid);
 }
 
@@ -308,7 +318,7 @@ function runEffect(s, ctx, eff) {
     const actions = eff.modes ? (eff.modes[ctx.choice] || eff.modes[0]).actions : eff.actions;
     for (const a of actions) {
         // 「〜をN回」「〜をX回」。X はこのターンに使ったカードの枚数（使ったそのカードも含む）
-        const times = a.repeat === 'X' ? Math.max(1, s.players[ctx.side].played || 0) : (a.repeat || 1);
+        const times = a.repeat === 'X' ? xValue(s, ctx) : (a.repeat || 1);
         for (let r = 0; r < times; r++) runAction(s, ctx, a);
     }
 }
@@ -343,6 +353,42 @@ function runAction(s, ctx, a) {
                 p.hand.push(card);
                 emit(s, { t: 'reveal', side: ctx.side, id: card.id, uid: card.uid });
                 s.pending.push({ side: ctx.side, type: 'tobidasu', uid: card.uid, forced: true, source: 'castTop' });
+                break;
+            }
+            case 'ifX':
+                if (xValue(s, ctx) >= a.min) runAction(s, ctx, a.inner);
+                break;
+            case 'addHand':
+                for (let i = 0; i < a.n && a.tokenId; i++) {
+                    const card = addToHand(s, ctx.side, a.tokenId, 'effect');
+                    if (card) emit(s, { t: 'addHand', side: ctx.side, id: a.tokenId, uid: card.uid });
+                }
+                break;
+            case 'handToShield': {
+                // 選んだ手札を、裏向きでシールドに足す（相手には何を置いたか見えない）
+                const want = ctx.target == null ? [] : (Array.isArray(ctx.target) ? ctx.target : [ctx.target]);
+                for (const uid of want) {
+                    const i = p.hand.findIndex(c => c.uid === uid);
+                    if (i < 0) continue;
+                    const [card] = p.hand.splice(i, 1);
+                    p.territory.push(card.id);
+                    emit(s, { t: 'toShield', side: ctx.side, id: card.id, uid: card.uid, count: p.territory.length, secret: true });
+                }
+                break;
+            }
+            case 'release': {
+                // 自分の捨て札から、コスト a.n 以下の人をコストの大きい順に1体出す（同じコストはランダム）。登場時は起きない
+                if (p.field.length >= s.rules.fieldMax) break;
+                const pool = p.grave.filter(id => def(s, id).type === '人' && def(s, id).inDeck && def(s, id).cost <= a.n);
+                if (!pool.length) break;
+                const top = Math.max(...pool.map(id => def(s, id).cost));
+                const best = pool.filter(id => def(s, id).cost === top);
+                const id = best[Math.floor(s.rng() * best.length)];
+                p.grave.splice(p.grave.indexOf(id), 1);
+                const u = makeUnit(s, ctx.side, id);
+                p.field.push(u);
+                (ctx.summoned = ctx.summoned || []).push(u);
+                emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, release: true });
                 break;
             }
             case 'extraTurn':
@@ -464,6 +510,7 @@ function playCard(s, pi, card, target, free, choice = null) {
     p.hand = p.hand.filter(c => c.uid !== card.uid);
     if (!free) p.mana -= d.cost;
     p.played = (p.played || 0) + 1;
+    s.history.push(card.id);
     if (d.type === '人') {
         const u = makeUnit(s, pi, card.id, card.uid);
         p.field.push(u);
@@ -487,8 +534,8 @@ function playProblem(s, pi, card, target, free, choice = null) {
     const sel = targetSel(d, choice);
     if (sel) {
         // 人は出したあと自分も場にいるので、自分を除いた候補で判定する
-        const list = validTargets(s, pi, card.id, d.type === '人' ? card.uid : null, choice);
-        if (d.type === '術' && !list.length) return '対象がいない';
+        const list = validTargets(s, pi, card.id, card.uid, choice);
+        if (d.type === '術' && !list.length && sel.mode !== 'handChoose') return '対象がいない';
         // 2体以上選ぶカードは、候補が足りなければいるだけ選ぶ
         const need = Math.min(sel.n || 1, list.length);
         const picked = target == null ? [] : (Array.isArray(target) ? target : [target]);
@@ -614,7 +661,7 @@ function unitView(u) {
 
 function viewFor(s, me) {
     const view = {
-        me, active: s.active, turn: s.turn, first: s.first,
+        me, active: s.active, turn: s.turn, first: s.first, history: (s.history || []).slice(),
         winner: s.winner, endReason: s.endReason,
         players: s.players.map((p, i) => ({
             name: p.name,
@@ -637,7 +684,7 @@ function viewFor(s, me) {
             const d = def(s, card.id);
             const base = { type: 'tobidasu', uid: pd.uid, id: card.id, forced: !!pd.forced, source: pd.source || 'trigger', canPlay: freePlayable(s, me, card) };
             if (d.modes) view.pending = { ...base, targets: null, modes: modeHints(s, me, card, true) };
-            else view.pending = { ...base, targets: validTargets(s, me, card.id, d.type === '人' ? card.uid : null) };
+            else view.pending = { ...base, targets: validTargets(s, me, card.id, card.uid) };
         } else view.pending = { type: 'wait' };
     }
     if (s.winner === null && !pending.length && s.active === me) {
@@ -652,8 +699,8 @@ function viewFor(s, me) {
                 if (modes.some(m => m.ok)) hints.play[c.uid] = { modes };
                 continue;
             }
-            const t = validTargets(s, me, c.id, d.type === '人' ? c.uid : null);
-            if (d.type === '術' && t && !t.length) continue;
+            const t = validTargets(s, me, c.id, c.uid);
+            if (d.type === '術' && t && !t.length && !(d.target && d.target.mode === 'handChoose')) continue;
             hints.play[c.uid] = t; // null = 対象なし, [] = 対象がいないまま出す
         }
         for (const u of p.field) {
@@ -670,15 +717,15 @@ function freePlayable(s, pi, card) {
     const d = def(s, card.id);
     if (d.modes) return modeHints(s, pi, card, true).some(m => m.ok);
     if (d.type === '人') return s.players[pi].field.length < s.rules.fieldMax;
-    const t = validTargets(s, pi, card.id, null);
-    return !t || t.length > 0;
+    const t = validTargets(s, pi, card.id, card.uid);
+    return !t || t.length > 0 || (d.target && d.target.mode === 'handChoose');
 }
 
 /** 「選択」のカードの、それぞれの選び方で選べる対象と、今選べるか */
 function modeHints(s, me, card, free) {
     const d = def(s, card.id);
     return d.modes.map((m, i) => {
-        const targets = validTargets(s, me, card.id, d.type === '人' ? card.uid : null, i);
+        const targets = validTargets(s, me, card.id, card.uid, i);
         const ok = !playProblem(s, me, card, targets && targets.length ? targets[0] : null, free, i);
         return { targets, ok };
     });

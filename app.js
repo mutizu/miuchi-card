@@ -288,6 +288,9 @@ function noteEvent(e, view) {
         case 'reveal': line = `${W(e.side)}の山札から「${cardName(e.id)}」`; break;
         case 'extraturn': line = { turn: true, text: `${W(e.side)}の追加ターン` }; break;
         case 'exile': line = `${W(e.side)}の手札から「${cardName(e.id)}」が除外された`; break;
+        case 'addHand': line = `${W(e.side)}の手札に「${cardName(e.id)}」が加わった`; break;
+        case 'toShield': line = `${W(e.side)}が手札を1枚シールドに置いた（シールド${e.count}枚）`; break;
+        case 'summon': line = e.release ? `${W(e.side)}の捨て札から「${cardName(e.unit.id)}」が出た` : null; break;
         case 'attack': line = e.target === 'face'
             ? `「${nameOfUid(e.uid)}」が${W(1 - e.side)}に直接攻撃`
             : `「${nameOfUid(e.uid)}」→「${nameOfUid(e.target)}」`; break;
@@ -306,6 +309,8 @@ function noteEvent(e, view) {
 }
 
 function uidEl(uid) { return document.querySelector(`[data-uid="${uid}"]`); }
+/** 対象選びのときの要素（場の人か、手札の1枚） */
+function targetEl(uid) { return uidEl(uid) || document.querySelector(`#hand [data-hand="${uid}"]`); }
 function sideBar(side) { return side === S.view.me ? $('#myBar') : $('#oppBar'); }
 
 function floatAt(target, text, cls = '') {
@@ -408,6 +413,8 @@ async function playEvents(events, view) {
             }
             case 'burn': toast(`手札がいっぱいで「${cardName(e.id)}」を捨てた`); break;
             case 'exile': toast(e.side === me ? `手札の「${cardName(e.id)}」が除外された` : `相手の手札の「${cardName(e.id)}」を除外した`); await sleep(300); break;
+            case 'addHand': toast(e.side === me ? `「${cardName(e.id)}」が手札に加わった` : `相手の手札に「${cardName(e.id)}」が加わった`); await sleep(400); break;
+            case 'toShield': toast(e.side === me ? 'シールドが1枚増えた' : '相手のシールドが1枚増えた'); await sleep(300); break;
         }
     }
 }
@@ -520,7 +527,8 @@ function render() {
         if (myTurn && c.uid in v.hints.play) e.classList.add('playable');
         if (!S.cards[c.id]?.inDeck) e.classList.add('bonus');
         // 効果に X の入ったカードは、今使ったときの X を札に出す（このカード自身も数える）
-        if (myTurn && S.cards[c.id]?.effects.some(fx => /X/.test(fx.text))) e.appendChild(el('div', 'xtag', `X=${(P.played || 0) + 1}`));
+        const xv = myTurn ? xNow(c.id) : null;
+        if (xv != null) e.appendChild(el('div', 'xtag', `X=${xv}`));
         e.onclick = () => onHandTap(c);
         hand.appendChild(e);
     });
@@ -584,10 +592,10 @@ function renderSelection() {
         hint.append(info, cancel);
     } else {
         for (const t of S.sel.targets) {
-            const e = uidEl(t);
+            const e = targetEl(t);
             if (!e) continue;
             e.classList.add('targetable');
-            if (e.parentElement.id === 'myField') e.classList.add('mine');
+            if (e.parentElement.id === 'myField' || e.parentElement.id === 'hand') e.classList.add('mine');
             if (S.sel.picked && S.sel.picked.includes(t)) e.classList.add('selected');
         }
         const c = S.cards[S.sel.cardId];
@@ -617,6 +625,11 @@ function findUnitInView(uid) {
 function onHandTap(c) {
     if (S.pumping) return;
     const v = S.view;
+    if (S.sel && S.sel.mode === 'target' && S.sel.targets.includes(c.uid)) {
+        const extra = S.sel.choice == null ? {} : { choice: S.sel.choice };
+        if (S.sel.kind === 'play') return act({ type: 'play', uid: S.sel.uid, target: c.uid, ...extra });
+        return act({ type: 'tobidasu', play: true, target: c.uid, ...extra });
+    }
     if (S.sel && S.sel.mode === 'target') { S.sel = null; renderSelection(); }
     const playable = v.hints && c.uid in v.hints.play;
     let why = null;
@@ -730,10 +743,23 @@ function effectsHTML(c) {
 }
 
 /** X の入ったカードに、X の意味と今の値を添える */
+/** 今そのカードを使ったときの X。X を使わないカードは null */
+function xNow(id) {
+    const c = S.cards[id], v = S.view;
+    if (!c || !v || !c.effects.some(e => /X/.test(e.text))) return null;
+    if (c.xDef && c.xDef.kind === 'played') {
+        // この試合で出た〇〇カードの枚数（両者ぶん。使うこのカードも数える）
+        const n = (v.history || []).filter(h => (S.cards[h]?.name || '').includes(c.xDef.match)).length;
+        return n + (c.name.includes(c.xDef.match) ? 1 : 0);
+    }
+    return (v.players[v.me].played || 0) + 1;
+}
 function xNote(c) {
     if (!c.effects.some(e => /X/.test(e.text))) return '';
     const v = S.view;
-    const now = v && v.hints ? `（今使うと X=${(v.players[v.me].played || 0) + 1}）` : '';
+    const x = xNow(c.id);
+    const now = v && v.hints && x != null ? `（今使うと X=${x}）` : '';
+    if (c.xDef && c.xDef.kind === 'played') return `<div class="meta">X＝この試合で出た「${esc(c.xDef.match)}」の付くカードの枚数（両者ぶん、これも含む）${now}</div>`;
     return `<div class="meta">X＝このターンに使ったカードの枚数（これも含む）${now}</div>`;
 }
 
