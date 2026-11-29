@@ -280,13 +280,15 @@ function resolveTargets(s, ctx, sel) {
         case 'summoned':
             return (ctx.summoned || []).filter(u => findUnit(s, u.uid) && hpLeft(u) > 0);
         case 'choose': {
-            if (ctx.target == null) return [];
-            const ok = candidates(s, ctx.side, sel, ctx.selfUid).find(u => u.uid === ctx.target);
-            return ok ? [ok] : [];
+            // 選んだ対象は1体なら uid、2体以上なら uid の配列
+            const want = ctx.target == null ? [] : (Array.isArray(ctx.target) ? ctx.target : [ctx.target]);
+            return candidates(s, ctx.side, sel, ctx.selfUid).filter(u => want.includes(u.uid)).slice(0, sel.n || 1);
         }
         case 'random': {
             const list = candidates(s, ctx.side, sel, ctx.selfUid);
-            return list.length ? [list[Math.floor(s.rng() * list.length)]] : [];
+            const out = [];
+            for (let i = 0; i < (sel.n || 1) && list.length; i++) out.push(list.splice(Math.floor(s.rng() * list.length), 1)[0]);
+            return out;
         }
         case 'all':
             return candidates(s, ctx.side, sel, ctx.selfUid);
@@ -482,12 +484,17 @@ function playProblem(s, pi, card, target, free, choice = null) {
     if (!free && d.cost > p.mana) return 'マナが足りない';
     if (d.type === '人' && p.field.length >= s.rules.fieldMax) return '場がいっぱい';
     if (d.modes && !(Number.isInteger(choice) && choice >= 0 && choice < d.modes.length)) return 'どれか選んで';
-    if (targetSel(d, choice)) {
+    const sel = targetSel(d, choice);
+    if (sel) {
         // 人は出したあと自分も場にいるので、自分を除いた候補で判定する
         const list = validTargets(s, pi, card.id, d.type === '人' ? card.uid : null, choice);
         if (d.type === '術' && !list.length) return '対象がいない';
-        if (list.length && target == null) return '対象を選んで';
-        if (target != null && !list.includes(target)) return 'その対象は選べない';
+        // 2体以上選ぶカードは、候補が足りなければいるだけ選ぶ
+        const need = Math.min(sel.n || 1, list.length);
+        const picked = target == null ? [] : (Array.isArray(target) ? target : [target]);
+        if (picked.length !== need) return need > 1 ? `対象を${need}体選んで` : '対象を選んで';
+        if (new Set(picked).size !== picked.length) return '同じ人は2回選べない';
+        if (picked.some(t => !list.includes(t))) return 'その対象は選べない';
     }
     return null;
 }

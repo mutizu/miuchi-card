@@ -90,6 +90,13 @@ function num(s, def = 0) {
 // ------------------------------------------------------------
 
 function parseSelector(str) {
+    // 「人2体」「相手の人3体」「ランダムな相手の人2体」… 2体以上を選ぶ（ランダムなら違う人をN体）
+    const m = str.match(/^(ランダムな)?(相手の|自分の他の|自分の|他の)?人(\d+)体/);
+    if (m && +m[3] >= 2) {
+        const side = { '相手の': 'opp', '自分の他の': 'me', '自分の': 'me', '他の': 'any' }[m[2] || ''] || 'any';
+        const exSelf = m[2] === '自分の他の' || m[2] === '他の';
+        return { sel: { side, mode: m[1] ? 'random' : 'choose', n: +m[3], exSelf, phrase: m[0] }, rest: str.slice(m[0].length) };
+    }
     for (const [phrase, sel] of SELECTORS) {
         if (str.startsWith(phrase)) return { sel: { ...sel, phrase }, rest: str.slice(phrase.length) };
     }
@@ -300,8 +307,8 @@ function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(
             id: c.id, name: c.name, type: c.type, cost: c.cost, atk: c.atk, hp: c.hp,
             keywords: c.keywords, effects: c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') })),
             quote: c.quote, image: c.image ? imageUrl(c.image) : null,
-            inDeck: c.inDeck, target: c.target ? c.target.phrase : null,
-            modes: c.modes ? c.modes.map(md => ({ text: md.text, target: md.target ? md.target.phrase : null })) : null,
+            inDeck: c.inDeck, target: c.target ? c.target.phrase : null, targetCount: c.target ? (c.target.n || 1) : 0,
+            modes: c.modes ? c.modes.map(md => ({ text: md.text, target: md.target ? md.target.phrase : null, targetCount: md.target ? (md.target.n || 1) : 0 })) : null,
         };
     }
     return out;

@@ -586,12 +586,21 @@ function renderSelection() {
             if (!e) continue;
             e.classList.add('targetable');
             if (e.parentElement.id === 'myField') e.classList.add('mine');
+            if (S.sel.picked && S.sel.picked.includes(t)) e.classList.add('selected');
         }
         const c = S.cards[S.sel.cardId];
         const phrase = c.modes && S.sel.choice != null ? c.modes[S.sel.choice].target : c.target;
-        hint.appendChild(el('span', '', `「${esc(c.name)}」の対象<small>${esc(phrase || '')}を選ぶ</small>`));
+        const more = S.sel.need > 1 ? `（${S.sel.picked.length}/${S.sel.need}）` : '';
+        hint.appendChild(el('span', '', `「${esc(c.name)}」の対象${more}<small>${esc(phrase || '')}を選ぶ</small>`));
         hint.appendChild(cancel);
     }
+}
+
+/** 対象選びを始める。2体以上選ぶカードは need と picked を持つ（候補が足りなければいるだけ） */
+function targetSel(kind, uid, cardId, targets, choice) {
+    const c = S.cards[cardId];
+    const count = c.modes && choice != null ? c.modes[choice].targetCount : c.targetCount;
+    return { mode: 'target', kind, uid, cardId, targets, choice, need: Math.min(count || 1, targets.length), picked: [] };
 }
 
 function findUnitInView(uid) {
@@ -627,7 +636,7 @@ function onHandTap(c) {
                 const t = v.hints.play[c.uid];
                 const go = (targets, choice) => {
                     const extra = choice == null ? {} : { choice };
-                    if (targets && targets.length) { S.sel = { mode: 'target', kind: 'play', uid: c.uid, cardId: c.id, targets, choice }; renderSelection(); }
+                    if (targets && targets.length) { S.sel = targetSel('play', c.uid, c.id, targets, choice); renderSelection(); }
                     else act({ type: 'play', uid: c.uid, ...extra });
                 };
                 if (t && t.modes) showModes(c.id, t.modes, i => go(t.modes[i].targets, i));
@@ -644,6 +653,14 @@ function onUnitTap(u, side) {
         if (S.sel.targets.includes(u.uid)) {
             if (S.sel.mode === 'attack') return act({ type: 'attack', uid: S.sel.uid, target: u.uid });
             const extra = S.sel.choice == null ? {} : { choice: S.sel.choice };
+            if (S.sel.need > 1) {
+                const i = S.sel.picked.indexOf(u.uid);
+                if (i >= 0) S.sel.picked.splice(i, 1); else S.sel.picked.push(u.uid);
+                if (S.sel.picked.length < S.sel.need) { renderSelection(); return; }
+                const target = S.sel.picked.slice();
+                if (S.sel.kind === 'play') return act({ type: 'play', uid: S.sel.uid, target, ...extra });
+                return act({ type: 'tobidasu', play: true, target, ...extra });
+            }
             if (S.sel.kind === 'play') return act({ type: 'play', uid: S.sel.uid, target: u.uid, ...extra });
             if (S.sel.kind === 'tobidasu') return act({ type: 'tobidasu', play: true, target: u.uid, ...extra });
         }
@@ -782,7 +799,7 @@ function showPending() {
             closeSheet();
             const run = (targets, choice) => {
                 const extra = choice == null ? {} : { choice };
-                if (targets && targets.length) { S.sel = { mode: 'target', kind: 'tobidasu', uid: p.uid, cardId: p.id, targets, choice }; renderSelection(); }
+                if (targets && targets.length) { S.sel = targetSel('tobidasu', p.uid, p.id, targets, choice); renderSelection(); }
                 else act({ type: 'tobidasu', play: true, ...extra });
             };
             if (p.modes) showModes(p.id, p.modes, i => run(p.modes[i].targets, i), showPending);

@@ -69,7 +69,18 @@ function cardPlays(s, pi, card, free) {
     for (const choice of choices) {
         const t = E.validTargets(s, pi, card.id, d.type === '人' ? card.uid : null, choice);
         const extra = choice === null ? {} : { choice };
-        if (t && t.length) {
+        const sel = d.modes ? d.modes[choice].target : d.target;
+        const need = sel && t ? Math.min(sel.n || 1, t.length) : 0;
+        if (need > 1) {
+            // 2体以上選ぶ: 組み合わせを全部（場は5人までなので多くても数十通り）
+            const combos = [];
+            const walk = (start, acc) => {
+                if (acc.length === need) { combos.push(acc.slice()); return; }
+                for (let i = start; i < t.length; i++) { acc.push(t[i]); walk(i + 1, acc); acc.pop(); }
+            };
+            walk(0, []);
+            for (const target of combos) if (!E.playProblem(s, pi, card, target, free, choice)) out.push({ target, ...extra });
+        } else if (t && t.length) {
             for (const target of t) if (!E.playProblem(s, pi, card, target, free, choice)) out.push({ target, ...extra });
         } else if (!E.playProblem(s, pi, card, null, free, choice)) out.push({ ...extra });
     }

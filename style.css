@@ -280,3 +280,5 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .dctl b { min-width: 14px; text-align: center; }
 .deckfoot { display: flex; gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); }
 .deckfoot .btn { flex: 1; padding: 10px; font-size: 14px; }
+/* 2体以上選ぶときに、選んだ人を目立たせる */
+.unit.targetable.selected, .unit.targetable.mine.selected { box-shadow: 0 0 0 3px var(--accent); }
