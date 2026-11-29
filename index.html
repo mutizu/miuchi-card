@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f4f2ee">
+<link rel="icon" href="data:,">
+<title>身内カード（仮）</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- 合言葉（写真とカードはこれで暗号を解く） -->
+<main id="lock" class="screen">
+  <div class="topbox">
+    <h1>身内カード<small>（仮）</small></h1>
+    <p class="lead">身内だけのゲーム。合言葉を入れてね</p>
+    <input id="passInput" type="password" placeholder="合言葉" autocomplete="current-password">
+    <button id="btnUnlock" class="btn primary">開く</button>
+    <p id="lockError" class="error"></p>
+  </div>
+</main>
+
+<!-- トップ -->
+<main id="top" class="screen hidden">
+  <div class="topbox">
+    <h1>身内カード<small>（仮）</small></h1>
+    <p class="lead">身内の写真で戦う 1対1 のカードゲーム</p>
+
+    <label class="field-label" for="nameInput">名前</label>
+    <input id="nameInput" maxlength="12" placeholder="なまえ" autocomplete="nickname">
+
+    <button id="btnCpu" class="btn primary">CPUと練習</button>
+    <button id="btnCreate" class="btn">部屋を作る</button>
+
+    <div class="joinrow">
+      <input id="codeInput" maxlength="6" placeholder="部屋番号" autocapitalize="characters" autocomplete="off">
+      <button id="btnJoin" class="btn">入る</button>
+    </div>
+    <p id="topError" class="error"></p>
+
+    <div class="linkrow">
+      <button id="btnCards" class="link">カード一覧</button>
+      <button id="btnRules" class="link">ルール</button>
+    </div>
+  </div>
+</main>
+
+<!-- 待合室 -->
+<main id="lobby" class="screen hidden">
+  <div class="topbox">
+    <p class="sub">部屋番号</p>
+    <div id="lobbyCode" class="bigcode">----</div>
+    <p id="lobbyStatus" class="sub">相手を待っています</p>
+    <button id="btnShare" class="btn">誘うリンクを送る</button>
+    <button id="btnLobbyLeave" class="btn ghost">やめる</button>
+  </div>
+</main>
+
+<!-- 対戦 -->
+<main id="game" class="screen hidden">
+  <header id="oppBar" class="pbar opp">
+    <div class="who"><span class="nm" id="oppName"></span><span class="conn" id="oppConn"></span></div>
+    <div class="stat terr"><span class="lbl">縄張り</span><b id="oppTerr">0</b><span class="pips" id="oppTerrPips"></span></div>
+    <div class="stat"><span class="lbl">手札</span><b id="oppHand">0</b></div>
+    <div class="stat"><span class="lbl">山札</span><b id="oppDeck">0</b></div>
+    <div class="stat"><span class="lbl">マナ</span><b id="oppMana">0/0</b></div>
+  </header>
+
+  <section id="oppField" class="field opp"></section>
+
+  <div id="mid" class="mid">
+    <div id="hint" class="hint"></div>
+    <div id="logLine" class="logline"></div>
+    <button id="btnMenu" class="menu">メニュー</button>
+  </div>
+
+  <section id="myField" class="field me"></section>
+
+  <footer id="myBar" class="pbar me">
+    <div class="stat terr"><span class="lbl">縄張り</span><b id="myTerr">0</b><span class="pips" id="myTerrPips"></span></div>
+    <div class="stat"><span class="lbl">山札</span><b id="myDeck">0</b></div>
+    <div class="mana"><span class="lbl">マナ</span><b id="myMana">0/0</b></div>
+    <button id="btnEnd" class="btn endturn">ターン終了</button>
+  </footer>
+
+  <section id="hand" class="hand"></section>
+</main>
+
+<!-- 重ね表示 -->
+<div id="sheet" class="sheet hidden"><div class="sheet-body" id="sheetBody"></div></div>
+<div id="popup" class="popup hidden"></div>
+<div id="banner" class="banner hidden"></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="lib/mqtt.min.js"></script>
+<script src="cards.js"></script>
+<script src="engine.js"></script>
+<script src="bot.js"></script>
+<script src="crypto.js"></script>
+<script src="net.js"></script>
+<script src="link.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

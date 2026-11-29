@@ -1,0 +1,293 @@
+// cards.js — cards.csv を読んで、エンジンが使える形にする
+//
+// カードの中身は全部 cards.csv が持つ。コードは触らずに CSV だけで調整できるようにしてある。
+// 効果欄は日本語の決まった言い回しで書く（一覧は カードの書き方.md）。
+// 読めない言い回しはエラーとして返し、そのカードはデッキから外す。
+
+// Node（サーバー・試験）でもブラウザ（公開版）でも同じものを使う。ファイルを読むところだけ Node 専用。
+(function () {
+'use strict';
+const IS_NODE = typeof window === 'undefined';
+const fs = IS_NODE ? require('fs') : null;
+const path = IS_NODE ? require('path') : null;
+
+const CSV_PATH = IS_NODE ? path.join(__dirname, 'cards.csv') : null;
+const PHOTO_DIR = IS_NODE ? path.join(__dirname, 'photos') : null;
+
+const KEYWORDS = ['速攻', '突撃', '守護', '守護無視', '必殺', '2回攻撃', 'トリガー', '攻撃できない'];
+const KEYWORD_HELP = {
+    '速攻': '出したターンから、何にでも攻撃できる',
+    '突撃': '出したターンから、相手の人に攻撃できる（直接攻撃はできない）',
+    '守護': 'これが場にいる間、相手は守護持ちの人にしか攻撃できない',
+    '守護無視': '相手に守護持ちがいても、好きな人や相手に直接攻撃できる',
+    '攻撃できない': 'この人は自分からは攻撃できない（攻撃されたら攻撃力ぶん殴り返す）',
+    '必殺': '戦闘でダメージを与えた人を必ず倒す',
+    '2回攻撃': '1ターンに2回攻撃できる',
+    'トリガー': '縄張りから手札に入ったとき、タダで出せる（術ならタダで使える）',
+};
+const TIMINGS = ['登場時', '退場時', '攻撃時', 'ターン終了時'];
+
+// 「対象」の言い回し。長いものから順に照合する（「人全員」が「相手の人全員」に先に当たらないように）
+const SELECTORS = [
+    ['ランダムな相手の人1体', { side: 'opp', mode: 'random' }],
+    ['ランダムな自分の人1体', { side: 'me', mode: 'random' }],
+    ['自分の他の人全員', { side: 'me', mode: 'all', exSelf: true }],
+    ['自分の他の人1体', { side: 'me', mode: 'choose', exSelf: true }],
+    ['相手の人全員', { side: 'opp', mode: 'all' }],
+    ['自分の人全員', { side: 'me', mode: 'all' }],
+    ['相手の人1体', { side: 'opp', mode: 'choose' }],
+    ['自分の人1体', { side: 'me', mode: 'choose' }],
+    ['他の人全員', { side: 'any', mode: 'all', exSelf: true }],
+    ['人全員', { side: 'any', mode: 'all' }],
+    ['人1体', { side: 'any', mode: 'choose' }],
+    ['この人', { side: 'me', mode: 'self' }],
+].sort((a, b) => b[0].length - a[0].length);
+
+// ------------------------------------------------------------
+// CSV
+// ------------------------------------------------------------
+
+function parseCSV(text) {
+    text = text.replace(/^﻿/, '');
+    const rows = [];
+    let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (q) {
+            if (c === '"') {
+                if (text[i + 1] === '"') { cell += '"'; i++; } else q = false;
+            } else cell += c;
+        } else if (c === '"') q = true;
+        else if (c === ',') { row.push(cell); cell = ''; }
+        else if (c === '\n' || c === '\r') {
+            if (c === '\r' && text[i + 1] === '\n') i++;
+            row.push(cell); rows.push(row); row = []; cell = '';
+        } else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(r => r.some(c => c.trim() !== ''));
+}
+
+// 全角の数字・記号を半角に。Numbers や Excel で打つと混ざりやすい
+function norm(s) {
+    return String(s ?? '')
+        .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+        .replace(/[＋]/g, '+')
+        .replace(/[−－‐]/g, '-')
+        .replace(/[／]/g, '/')
+        .replace(/[：]/g, ':')
+        .trim();
+}
+
+function num(s, def = 0) {
+    const n = parseInt(norm(s), 10);
+    return Number.isFinite(n) ? n : def;
+}
+
+// ------------------------------------------------------------
+// 効果の言い回し
+// ------------------------------------------------------------
+
+function parseSelector(str) {
+    for (const [phrase, sel] of SELECTORS) {
+        if (str.startsWith(phrase)) return { sel: { ...sel, phrase }, rest: str.slice(phrase.length) };
+    }
+    return null;
+}
+
+function parseAction(raw) {
+    // 末尾の（かっこ書き）は説明として読み飛ばす
+    const s = norm(raw).replace(/Ｘ/g, 'X').replace(/[（(][^（()）]*[）)]$/, '').trim().replace(/する$/, '');
+    let m;
+    // 「〜をN回」「〜をX回」（X＝このターンに使ったカードの枚数）
+    if ((m = s.match(/^(.+)を(\d+|X)回$/))) {
+        const inner = parseAction(m[1]);
+        if (!inner) return null;
+        return { ...inner, repeat: m[2] === 'X' ? 'X' : +m[2] };
+    }
+    if ((m = s.match(/^カードを(\d+)枚引く$/))) return { op: 'draw', n: +m[1] };
+    if ((m = s.match(/^「(.+?)」を(?:(\d+)体)?出す$/))) return { op: 'summon', token: m[1], n: m[2] ? +m[2] : 1 };
+    if ((m = s.match(/^縄張りを(\d+)枚増やす$/))) return { op: 'addTerritory', n: +m[1] };
+    if ((m = s.match(/^相手の縄張りを(\d+)枚削る$/))) return { op: 'breakOpp', n: +m[1] };
+    if ((m = s.match(/^マナを(\d+)増やす$/))) return { op: 'mana', n: +m[1] };
+    if (/^(追加ターンを行う|追加ターン|もう1ターン行う)$/.test(s)) return { op: 'extraTurn' };
+    if (/^山札(の一番上|の上から1枚|から1枚)をタダで(出す|使う)$/.test(s)) return { op: 'castTop' };
+    if ((m = s.match(/^相手の手札を(?:ランダムに)?(\d+)枚除外$/))) return { op: 'exileOpp', n: +m[1] };
+
+    const p = parseSelector(s);
+    if (!p) return null;
+    const { sel, rest } = p;
+    if ((m = rest.match(/^に(\d+)ダメージ$/))) return { op: 'damage', sel, n: +m[1] };
+    if ((m = rest.match(/^を破壊$/))) return { op: 'destroy', sel };
+    if ((m = rest.match(/^を手札に戻す$/))) return { op: 'bounce', sel };
+    if ((m = rest.match(/^を([+-]\d+)\/([+-]\d+)$/))) return { op: 'buff', sel, atk: +m[1], hp: +m[2] };
+    if ((m = rest.match(/^の体力を(\d+)回復$/))) return { op: 'heal', sel, n: +m[1] };
+    if (/^は次のターン攻撃できない$/.test(rest) || /^を攻撃不能にする$/.test(rest)) return { op: 'stun', sel };
+    if ((m = rest.match(/^に「?(.+?)」?を与える$/)) && KEYWORDS.includes(m[1])) return { op: 'grant', sel, kw: m[1] };
+    return null;
+}
+
+/** 効果欄 → [{ name, timing, actions, text }]。errors に読めなかった所を積む */
+function parseEffects(text, type, errors) {
+    const effects = [];
+    const sentences = String(text ?? '').split(/[。\n]/).map(s => s.trim()).filter(Boolean);
+    for (const sentence of sentences) {
+        let body = norm(sentence);
+        let name = null, timing = null, m;
+        if ((m = body.match(/^【(.+?)】\s*/))) { name = m[1]; body = body.slice(m[0].length); }
+        if ((m = body.match(/^([^:]+?):\s*/)) && TIMINGS.includes(m[1])) { timing = m[1]; body = body.slice(m[0].length); }
+        if ((m = body.match(/^使用時:\s*/))) { body = body.slice(m[0].length); }
+
+        if (type === '人' && !timing) {
+            errors.push(`「${sentence}」: 人の効果には「登場時：」「退場時：」などのタイミングが要る`);
+            continue;
+        }
+        if (type === '術' && timing) {
+            errors.push(`「${sentence}」: 術にはタイミングを書かない（使ったときにすぐ発動する）`);
+            continue;
+        }
+        const parseActions = str => {
+            const actions = [];
+            for (const part of str.split(/[、,]/).map(s => s.trim()).filter(Boolean)) {
+                const a = parseAction(part);
+                if (!a) { errors.push(`「${part}」が読めない（言い回しは カードの書き方.md を見てね）`); continue; }
+                if (a.sel && a.sel.mode === 'self' && type === '術') { errors.push(`「${part}」: 術に「この人」は使えない`); continue; }
+                if (a.sel && a.sel.mode === 'choose' && type === '人' && timing !== '登場時') {
+                    errors.push(`「${part}」: 選ぶ対象（〜1体）は登場時だけ。${timing}なら「ランダムな相手の人1体」などにしてね`);
+                    continue;
+                }
+                actions.push(a);
+            }
+            return actions;
+        };
+        // 選択：A または B … 使うときにどれか1つを選ぶ
+        if ((m = body.match(/^選択:\s*/))) {
+            const texts = body.slice(m[0].length).split(/\s*または\s*/).map(s => s.trim()).filter(Boolean);
+            if (texts.length < 2) { errors.push(`「${sentence}」: 選択は「A または B」のように2つ以上書く`); continue; }
+            const modes = texts.map(t => ({ text: t, actions: parseActions(t) }));
+            if (modes.some(md => !md.actions.length)) continue;
+            effects.push({ name, timing: timing || '使用時', actions: [], modes, text: sentence });
+            continue;
+        }
+        const actions = parseActions(body);
+        if (actions.length) effects.push({ name, timing: timing || '使用時', actions, text: sentence });
+    }
+    return effects;
+}
+
+// ------------------------------------------------------------
+// 読み込み
+// ------------------------------------------------------------
+
+/** Node: cards.csv と photos/ から読む */
+function loadCards(csvPath = CSV_PATH) {
+    return buildCards(fs.readFileSync(csvPath, 'utf8'), name => fs.existsSync(path.join(PHOTO_DIR, name)));
+}
+
+/** CSV の文字列から組み立てる。hasImage(ファイル名) で写真があるか答える */
+function buildCards(csvText, hasImage = () => true) {
+    const rows = parseCSV(csvText);
+    const header = rows.shift().map(h => h.trim());
+    const col = name => header.indexOf(name);
+    const need = ['id', '名前', '種類', 'コスト'];
+    for (const n of need) if (col(n) < 0) throw new Error(`cards.csv に「${n}」列が無い`);
+    const get = (r, name) => (col(name) >= 0 ? (r[col(name)] ?? '').trim() : '');
+
+    const cards = {};
+    const problems = []; // { id, name, line, errors }
+    rows.forEach((r, i) => {
+        const line = i + 2;
+        const errors = [];
+        const id = get(r, 'id');
+        const name = get(r, '名前');
+        let type = get(r, '種類');
+        if (!id) { problems.push({ id: '?', name, line, errors: ['id が空'] }); return; }
+        if (cards[id]) errors.push(`id「${id}」が重複している`);
+        if (type !== '人' && type !== '術') errors.push(`種類は「人」か「術」（今は「${type}」）`);
+
+        const keywords = get(r, 'キーワード').split(/[・、,\s]+/).map(norm).filter(Boolean)
+            .map(k => ({ 'とびだす': 'トリガー', 'かばう': '守護', 'かばう無視': '守護無視' }[k] || k)); // 別名でも読めるように
+        for (const k of keywords) if (!KEYWORDS.includes(k)) errors.push(`キーワード「${k}」は無い（使えるのは ${KEYWORDS.join('・')}）`);
+
+        const def = {
+            id, name, type,
+            cost: num(get(r, 'コスト')),
+            atk: type === '人' ? num(get(r, '攻撃')) : 0,
+            hp: type === '人' ? num(get(r, '体力'), 1) : 0,
+            keywords: keywords.filter(k => KEYWORDS.includes(k)),
+            effectText: get(r, '効果'),
+            quote: get(r, 'ひとこと'),
+            image: get(r, '画像') || null,
+            inDeck: get(r, 'デッキ') === '' ? true : num(get(r, 'デッキ')) > 0,
+            line,
+        };
+        if (type === '人' && def.hp <= 0) errors.push('人の体力は1以上');
+        def.effects = parseEffects(def.effectText, type, errors);
+
+        // 選ぶ対象は1枚に1種類まで（2種類あると、どれを何に使うか画面で伝えられない）。
+        // 同じ言い回しを2回書いたら同じ人に効く（「自分の人1体を+0/+3、自分の人1体に守護を与える」）
+        // 「選択」のカードは、選んだ1つの中で1種類まで
+        const chooseSel = actions => {
+            const ch = actions.filter(a => a.sel && a.sel.mode === 'choose');
+            if (new Set(ch.map(a => a.sel.phrase)).size > 1) errors.push('選ぶ対象（〜1体）は1枚に1種類まで');
+            return ch[0] ? ch[0].sel : null;
+        };
+        const modal = def.effects.filter(e => e.modes);
+        if (modal.length > 1) errors.push('「選択」は1枚に1つまで');
+        def.target = chooseSel(def.effects.filter(e => !e.modes).flatMap(e => e.actions));
+        def.modes = null;
+        if (modal.length) {
+            if (def.target) errors.push('「選択」のあるカードは、ほかの効果で対象を選べない');
+            def.modes = modal[0].modes.map(md => ({ text: md.text, target: chooseSel(md.actions) }));
+            def.target = null;
+        }
+
+        if (def.image && !hasImage(def.image)) {
+            errors.push(`写真 photos/${def.image} が見つからない（仮の絵で表示する）`);
+            def.image = null;
+        }
+        if (errors.length) problems.push({ id, name, line, errors });
+        cards[id] = def;
+    });
+
+    // 「取り巻き」を出す、の名前を id に結びつける
+    const byName = {};
+    for (const c of Object.values(cards)) {
+        if (!byName[c.name] || !c.inDeck) byName[c.name] = c.id;
+    }
+    for (const c of Object.values(cards)) {
+        for (const e of c.effects) for (const a of (e.modes ? e.modes.flatMap(md => md.actions) : e.actions)) {
+            if (a.op !== 'summon') continue;
+            const tid = cards[a.token] ? a.token : byName[a.token];
+            if (!tid || cards[tid].type !== '人') {
+                const p = problems.find(p => p.id === c.id) || (problems.push({ id: c.id, name: c.name, line: c.line, errors: [] }), problems[problems.length - 1]);
+                p.errors.push(`出す人「${a.token}」が cards.csv に無い`);
+                a.tokenId = null;
+            } else a.tokenId = tid;
+        }
+    }
+
+    // 致命的なエラー（読めない効果を含む）のカードはデッキに入れない。写真が無いだけなら入れる
+    const fatal = new Set(problems.filter(p => p.errors.some(e => !e.startsWith('写真'))).map(p => p.id));
+    const deck = Object.values(cards).filter(c => c.inDeck && !fatal.has(c.id)).map(c => c.id);
+    return { cards, deck, problems };
+}
+
+/** 画面に送る形（効果の内部表現は送らない） */
+function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(name)}`) {
+    const out = {};
+    for (const c of Object.values(cards)) {
+        out[c.id] = {
+            id: c.id, name: c.name, type: c.type, cost: c.cost, atk: c.atk, hp: c.hp,
+            keywords: c.keywords, effects: c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') })),
+            quote: c.quote, image: c.image ? imageUrl(c.image) : null,
+            inDeck: c.inDeck, target: c.target ? c.target.phrase : null,
+            modes: c.modes ? c.modes.map(md => ({ text: md.text, target: md.target ? md.target.phrase : null })) : null,
+        };
+    }
+    return out;
+}
+
+const API = { loadCards, buildCards, cardsForClient, parseCSV, parseEffects, KEYWORDS, KEYWORD_HELP };
+if (IS_NODE) module.exports = API; else window.MiuchiCards = API;
+})();

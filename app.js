@@ -1,0 +1,888 @@
+// app.js — 画面。ルールは持たない。サーバーが送ってくる「今できること（hints）」だけを見て操作させる
+'use strict';
+
+const $ = s => document.querySelector(s);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** 演出の終わりを待つ。画面が描かれていない（裏に回った・画面が消えた）と終わりの知らせが来ないので、時間切れでも進む */
+const done = (anim, ms) => Promise.race([anim.finished.catch(() => { }), sleep(ms + 250)]);
+
+const LS = {
+    get(k, d = null) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { } },
+    del(k) { try { localStorage.removeItem(k); } catch { } },
+};
+let token = LS.get('miuchi.token');
+if (!token) { token = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()); LS.set('miuchi.token', token); }
+
+const S = {
+    cards: {}, deck: [], problems: [], kwHelp: {}, rules: {},
+    room: null, view: null,
+    sel: null,          // { mode:'attack', uid, targets } | { mode:'target', kind:'play'|'tobidasu', uid, targets }
+    queue: [], pumping: false,
+    log: [], uidCard: {},
+    resultHidden: false,
+};
+
+// サーバーは無い。部屋の進行は link.js（ホストのブラウザ）がやる。合言葉で鍵が開くまでは何も始めない
+const socket = MiuchiLink.create();
+
+// ============================================================
+// 絵
+// ============================================================
+
+const artCache = {};
+function artFor(id) {
+    const c = S.cards[id];
+    if (c && c.image) return `url("${c.image}")`;
+    if (artCache[id]) return artCache[id];
+    // 写真が無いカードの仮の絵。id から色を決める
+    let h = 0;
+    for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 360;
+    const bg = `hsl(${h} 32% 82%)`, fg = `hsl(${h} 25% 66%)`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 80"><rect width="60" height="80" fill="${bg}"/><circle cx="30" cy="31" r="12" fill="${fg}"/><path d="M8 80c1-17 10-27 22-27s21 10 22 27z" fill="${fg}"/></svg>`;
+    return (artCache[id] = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+}
+
+function cardName(id) { return (S.cards[id] && S.cards[id].name) || '？'; }
+function nameOfUid(uid) { return cardName(S.uidCard[uid]); }
+
+// ============================================================
+// 画面の切り替え
+// ============================================================
+
+function show(id) {
+    for (const s of ['lock', 'top', 'lobby', 'game']) $('#' + s).classList.toggle('hidden', s !== id);
+}
+
+function toast(msg, ms = 1800) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => t.classList.add('hidden'), ms);
+}
+
+function openSheet(html, onMount) {
+    $('#sheetBody').innerHTML = html;
+    $('#sheet').classList.remove('hidden');
+    if (onMount) onMount($('#sheetBody'));
+}
+function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheetBody').innerHTML = ''; S.sheetKind = null; }
+$('#sheet').addEventListener('click', e => {
+    if (e.target.id === 'sheet' && !['pending', 'result', 'modes'].includes(S.sheetKind)) closeSheet();
+});
+
+// ============================================================
+// トップ
+// ============================================================
+
+$('#nameInput').value = LS.get('miuchi.name', '');
+const params = new URLSearchParams(location.search);
+if (params.get('r')) $('#codeInput').value = params.get('r').toUpperCase();
+
+function myName() {
+    const n = $('#nameInput').value.trim();
+    if (n) LS.set('miuchi.name', n);
+    return n;
+}
+function needName() {
+    const n = myName();
+    if (!n) { $('#topError').textContent = '名前を入れてね'; $('#nameInput').focus(); return null; }
+    $('#topError').textContent = '';
+    return n;
+}
+
+$('#btnCpu').onclick = () => {
+    const name = needName(); if (!name) return;
+    socket.emit('create', { name, token, cpu: true }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
+};
+$('#btnCreate').onclick = () => {
+    const name = needName(); if (!name) return;
+    socket.emit('create', { name, token }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
+};
+$('#btnJoin').onclick = () => {
+    const name = needName(); if (!name) return;
+    const code = $('#codeInput').value.trim().toUpperCase();
+    if (!code) { $('#topError').textContent = '部屋番号を入れてね'; return; }
+    socket.emit('join', { code, name, token }, res => {
+        if (!res.ok) { $('#topError').textContent = res.error; return; }
+        LS.set('miuchi.room', res.code);
+    });
+};
+$('#codeInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnJoin').click(); });
+$('#btnCards').onclick = showCardList;
+$('#btnRules').onclick = showRules;
+
+$('#btnShare').onclick = async () => {
+    const url = `${location.origin}${location.pathname}?r=${S.room.code}`;
+    const text = `身内カードやろ。部屋番号 ${S.room.code}`;
+    try {
+        if (navigator.share) { await navigator.share({ title: '身内カード', text, url }); return; }
+    } catch { return; }
+    try { await navigator.clipboard.writeText(`${text}\n${url}`); toast('リンクをコピーした'); }
+    catch { toast(url, 4000); }
+};
+$('#btnLobbyLeave').onclick = goTop;
+
+function goTop() {
+    socket.emit('leave');
+    LS.del('miuchi.room');
+    S.room = null; S.view = null; S.sel = null; S.queue = []; S.log = [];
+    closeSheet();
+    history.replaceState(null, '', location.pathname);
+    show('top');
+}
+
+// ============================================================
+// 通信
+// ============================================================
+
+socket.on('connect', () => {
+    const code = LS.get('miuchi.room');
+    show('top');
+    if (code) {
+        socket.emit('join', { code, name: LS.get('miuchi.name', ''), token }, res => {
+            if (!res.ok) { LS.del('miuchi.room'); if (!S.view) show('top'); }
+        });
+    }
+});
+socket.on('disconnect', () => { if (S.view || S.room) toast('相手との通信が途切れた。つなぎ直しています…', 3000); });
+socket.on('reconnect', () => { if (S.view || S.room) toast('つながった', 1500); });
+
+// ============================================================
+// 合言葉（写真とカードは暗号化して置いてあり、合言葉で鍵を作って開く）
+// ============================================================
+
+async function unlockWith(k) {
+    const data = await MiuchiCrypto.openData(k.key); // 合言葉が違えばここで例外
+    const built = MiuchiCards.buildCards(data.csv, name => !!data.photos[name]);
+    socket.init({
+        key: k,
+        cards: built,
+        payload: {
+            cards: MiuchiCards.cardsForClient(built.cards, name => data.photos[name]),
+            deck: built.deck, problems: built.problems,
+            keywordHelp: MiuchiCards.KEYWORD_HELP, rules: MiuchiEngine.RULES,
+        },
+    });
+}
+
+async function boot() {
+    const saved = LS.get('miuchi.key');
+    if (saved) {
+        try { await unlockWith(await MiuchiCrypto.keyFromRaw(saved)); return; }
+        catch { LS.del('miuchi.key'); } // 公開版を作り直して鍵が変わった
+    }
+    show('lock');
+    $('#passInput').focus();
+}
+$('#btnUnlock').onclick = async () => {
+    const pass = $('#passInput').value;
+    if (!pass.trim()) return;
+    $('#btnUnlock').disabled = true;
+    $('#lockError').textContent = '';
+    try {
+        const k = await MiuchiCrypto.deriveKey(pass);
+        await unlockWith(k);
+        LS.set('miuchi.key', k.raw);
+    } catch (e) {
+        console.error(e);
+        $('#lockError').textContent = '合言葉が違うみたい';
+    } finally { $('#btnUnlock').disabled = false; }
+};
+$('#passInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnUnlock').click(); });
+boot();
+
+socket.on('cards', p => {
+    S.cards = p.cards; S.deck = p.deck; S.problems = p.problems; S.kwHelp = p.keywordHelp; S.rules = p.rules;
+    if (S.sheetKind === 'cards') showCardList();
+});
+
+socket.on('room', info => {
+    const prevCode = S.room && S.room.code;
+    S.room = info;
+    if (!info.started) {
+        if (prevCode !== info.code || !S.view) { S.view = null; S.log = []; }
+        show('lobby');
+        $('#lobbyCode').textContent = info.code;
+        const other = info.seats[1 - info.you];
+        $('#lobbyStatus').textContent = other ? `${other.name} が来た` : '相手を待っています';
+        return;
+    }
+    renderConn();
+    if (S.sheetKind === 'result') renderResult();
+});
+
+socket.on('state', msg => { S.queue.push(msg); pump(); });
+
+async function pump() {
+    if (S.pumping) return;
+    S.pumping = true;
+    try {
+        while (S.queue.length) {
+            const msg = S.queue.shift();
+            const fresh = !S.view || msg.events.some(e => e.t === 'start');
+            if (fresh) { S.log = []; S.resultHidden = false; closeSheet(); }
+            // たまっているとき（つなぎ直し直後など）は演出を飛ばす
+            const animate = !fresh && S.queue.length < 3 && !document.hidden;
+            for (const e of msg.events) noteEvent(e, msg.view);
+            if (animate) await playEvents(msg.events, msg.view);
+            S.view = msg.view;
+            render();
+            if (fresh && msg.events.some(e => e.t === 'start')) {
+                const me = msg.view.me;
+                await banner(msg.view.first === me ? 'あなたが先攻' : 'あなたは後攻（おまけ付き）', 'mine', 1100);
+            }
+        }
+    } finally { S.pumping = false; }
+}
+
+function act(a) {
+    S.sel = null;
+    // 返事を待つあいだに手札に残って見えないよう、出したカードは先に隠す
+    if (a.type === 'play') { const h = document.querySelector(`[data-hand="${a.uid}"]`); if (h) h.style.visibility = 'hidden'; }
+    socket.emit('action', a, res => { if (!res.ok) { toast(res.error); render(); } });
+    renderSelection();
+}
+
+// ============================================================
+// イベント → ログと演出
+// ============================================================
+
+function who(side) { return side === S.view?.me ? 'あなた' : (S.room?.seats[side]?.name || '相手'); }
+
+function noteEvent(e, view) {
+    const me = view.me;
+    if (e.unit) S.uidCard[e.unit.uid] = e.unit.id;
+    if (e.uid && e.id) S.uidCard[e.uid] = e.id;
+    const W = s => (s === me ? 'あなた' : (view.players[s].name));
+    let line = null;
+    switch (e.t) {
+        case 'turn': line = { turn: true, text: `${W(e.side)}のターン` }; break;
+        case 'play': {
+            const c = S.cards[e.id];
+            line = `${W(e.side)}が「${cardName(e.id)}」を${c && c.type === '術' ? '使った' : '出した'}${e.free ? '（タダ）' : ''}`;
+            break;
+        }
+        case 'tobidasu': line = e.source === 'castTop' ? null : `トリガー！ ${W(e.side)}の「${cardName(e.id)}」`; break;
+        case 'reveal': line = `${W(e.side)}の山札から「${cardName(e.id)}」`; break;
+        case 'extraturn': line = { turn: true, text: `${W(e.side)}の追加ターン` }; break;
+        case 'exile': line = `${W(e.side)}の手札から「${cardName(e.id)}」が除外された`; break;
+        case 'attack': line = e.target === 'face'
+            ? `「${nameOfUid(e.uid)}」が${W(1 - e.side)}に直接攻撃`
+            : `「${nameOfUid(e.uid)}」→「${nameOfUid(e.target)}」`; break;
+        case 'destroy': line = `「${nameOfUid(e.uid)}」が倒れた`; break;
+        case 'bounce': line = `「${nameOfUid(e.uid)}」が手札に戻った`; break;
+        case 'territory': line = `${W(e.side)}の縄張りが1枚手札に（残り${e.left}）${e.id ? `：「${cardName(e.id)}」` : ''}`; break;
+        case 'burn': line = `${W(e.side)}の手札がいっぱいで「${cardName(e.id)}」を捨てた`; break;
+        case 'deckempty': line = `${W(e.side)}の山札が空。代わりに縄張りから引く`; break;
+        case 'end': line = resultText(e.winner, e.reason, me).title; break;
+    }
+    if (line) {
+        S.log.push(line);
+        if (S.log.length > 200) S.log.shift();
+        $('#logLine').textContent = typeof line === 'string' ? line : `── ${line.text} ──`;
+    }
+}
+
+function uidEl(uid) { return document.querySelector(`[data-uid="${uid}"]`); }
+function sideBar(side) { return side === S.view.me ? $('#myBar') : $('#oppBar'); }
+
+function floatAt(target, text, cls = '') {
+    if (!target) return;
+    const r = target.getBoundingClientRect();
+    const f = el('div', 'float ' + cls, esc(text));
+    document.body.appendChild(f);
+    f.style.left = (r.left + r.width / 2) + 'px';
+    f.style.top = (r.top + r.height / 3) + 'px';
+    f.style.transform = 'translate(-50%,-50%)';
+    f.animate([{ opacity: 0, transform: 'translate(-50%,-30%)' }, { opacity: 1, transform: 'translate(-50%,-60%)', offset: .25 }, { opacity: 1, transform: 'translate(-50%,-90%)', offset: .75 }, { opacity: 0, transform: 'translate(-50%,-110%)' }], { duration: 900, easing: 'ease-out' })
+        .finished.catch(() => { }).then(() => f.remove());
+    setTimeout(() => f.remove(), 1500);
+}
+
+async function banner(text, cls = '', ms = 750) {
+    const b = $('#banner');
+    b.textContent = text; b.className = 'banner ' + cls;
+    await done(b.animate([{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 1, offset: .85 }, { opacity: 0 }], { duration: ms }), ms);
+    b.className = 'banner hidden';
+}
+
+async function popupCard(id, cap, ms = 1000) {
+    const p = $('#popup');
+    p.innerHTML = '';
+    p.appendChild(cardFace(id, { big: true }));
+    if (cap) p.appendChild(el('div', 'cap', esc(cap)));
+    p.classList.remove('hidden');
+    await done(p.animate([{ opacity: 0, transform: 'scale(.85)' }, { opacity: 1, transform: 'scale(1)', offset: .15 }, { opacity: 1, offset: .85 }, { opacity: 0 }], { duration: ms, easing: 'ease-out' }), ms);
+    p.classList.add('hidden');
+}
+
+async function playEvents(events, view) {
+    const me = view.me;
+    for (const e of events) {
+        switch (e.t) {
+            case 'turn':
+                await banner(e.side === me ? 'あなたのターン' : `${view.players[e.side].name}のターン`, e.side === me ? 'mine' : '');
+                break;
+            case 'play':
+                if (e.side !== me) await popupCard(e.id, `${view.players[e.side].name}が${S.cards[e.id]?.type === '術' ? '使った' : '出した'}`, 1100);
+                else if (S.cards[e.id]?.type === '術') await popupCard(e.id, null, 650);
+                break;
+            case 'tobidasu':
+                if (e.source !== 'castTop') await banner('トリガー！', 'tobi', 650);
+                break;
+            case 'reveal':
+                await popupCard(e.id, `${e.side === me ? 'あなた' : view.players[e.side].name}の山札から`, 1100);
+                break;
+            case 'extraturn':
+                await banner('追加ターン！', 'tobi', 800);
+                break;
+            case 'effect':
+                if (e.name) {
+                    floatAt(uidEl(e.uid) || $('#mid'), `【${e.name}】`, 'name');
+                    await sleep(380);
+                }
+                break;
+            case 'attack': {
+                const a = uidEl(e.uid);
+                const t = e.target === 'face' ? sideBar(1 - e.side) : uidEl(e.target);
+                if (!a || !t) break;
+                const ra = a.getBoundingClientRect(), rt = t.getBoundingClientRect();
+                const dx = (rt.left + rt.width / 2) - (ra.left + ra.width / 2);
+                const dy = (rt.top + rt.height / 2) - (ra.top + ra.height / 2);
+                a.style.zIndex = 20;
+                await done(a.animate([{ transform: 'translate(0,0)' }, { transform: `translate(${dx * .75}px,${dy * .75}px) scale(1.06)`, offset: .45 }, { transform: 'translate(0,0)' }], { duration: 380, easing: 'ease-in-out' }), 380);
+                a.style.zIndex = '';
+                if (e.target === 'face') t.animate([{ background: '#fbdcdc' }, { background: '' }], { duration: 450 });
+                break;
+            }
+            case 'damage': {
+                const t = uidEl(e.uid);
+                floatAt(t, `-${e.n}`);
+                if (t) {
+                    const hp = t.querySelector('.badge.hp');
+                    if (hp) { hp.textContent = Math.max(0, e.hp); hp.classList.add('hurt'); }
+                    t.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(0)' }], { duration: 220 });
+                }
+                await sleep(170);
+                break;
+            }
+            case 'heal': floatAt(uidEl(e.uid), `+${e.n}`, 'heal'); await sleep(150); break;
+            case 'buff': floatAt(uidEl(e.uid), `${e.da >= 0 ? '+' : ''}${e.da}/${e.dh >= 0 ? '+' : ''}${e.dh}`, 'heal'); await sleep(150); break;
+            case 'grant': floatAt(uidEl(e.uid), e.kw, 'name'); await sleep(150); break;
+            case 'stun': floatAt(uidEl(e.uid), '攻撃不能', 'name'); await sleep(150); break;
+            case 'destroy':
+            case 'bounce': {
+                const t = uidEl(e.uid);
+                if (t) await done(t.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: e.t === 'destroy' ? 'scale(.6) rotate(-8deg)' : 'translateY(30px)' }], { duration: 320, fill: 'forwards' }), 320);
+                break;
+            }
+            case 'territory': {
+                const bar = sideBar(e.side);
+                const pips = bar.querySelector('.pips');
+                const last = pips && pips.lastElementChild;
+                if (last) await done(last.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(2.2)', opacity: 0 }], { duration: 380, fill: 'forwards' }), 380);
+                if (e.side === me && e.id) toast(`縄張りから「${cardName(e.id)}」が手札に`);
+                break;
+            }
+            case 'burn': toast(`手札がいっぱいで「${cardName(e.id)}」を捨てた`); break;
+            case 'exile': toast(e.side === me ? `手札の「${cardName(e.id)}」が除外された` : `相手の手札の「${cardName(e.id)}」を除外した`); await sleep(300); break;
+        }
+    }
+}
+
+// ============================================================
+// 描画
+// ============================================================
+
+function fitSizes() {
+    const w = Math.min(window.innerWidth, 520);
+    const cw = Math.floor(Math.min(96, (w - 16 - 6 * 4) / 5));
+    // 縦が短い端末では高さからも制限する
+    const hLimit = Math.floor((window.innerHeight - 44 * 2 - 34 - 140 - 40) / 2 * 3 / 4);
+    document.documentElement.style.setProperty('--cw', Math.max(48, Math.min(cw, hLimit)) + 'px');
+}
+window.addEventListener('resize', () => { fitSizes(); if (S.view) render(); });
+fitSizes();
+
+/** カードの顔。unit を渡すと場の状態（ダメージ・上乗せ）で数字を出す */
+function cardFace(id, { unit = null, cost = false, big = false } = {}) {
+    const c = S.cards[id] || { name: '？', type: '人', atk: 0, hp: 0, keywords: [] };
+    const e = el('div', unit ? 'unit' : 'card');
+    const art = el('div', 'art'); art.style.backgroundImage = artFor(id);
+    e.appendChild(art);
+    const strip = el('div', 'nmstrip', esc(c.name));
+    // 長い名前は字を小さくして、なるべく全部見せる
+    const len = [...c.name].length;
+    if (!big && len >= 7) strip.style.fontSize = '8px';
+    else if (!big && len >= 5) strip.style.fontSize = '9px';
+    e.appendChild(strip);
+    if (cost || big || !unit) e.appendChild(el('div', 'badge cost', c.cost));
+    if (c.type === '人') {
+        const atk = unit ? unit.atk : c.atk;
+        const hp = unit ? unit.hp - unit.dmg : c.hp;
+        const a = el('div', 'badge atk' + (unit && atk > c.atk ? ' up' : ''), atk);
+        const h = el('div', 'badge hp' + (unit && unit.dmg > 0 ? ' hurt' : '') + (unit && unit.hp > c.hp ? ' up' : ''), hp);
+        e.append(a, h);
+        const kws = unit ? [...unit.kw, ...(unit.stun ? ['攻撃不能'] : [])] : c.keywords;
+        if (kws.length) {
+            const tags = el('div', 'kwtags');
+            for (const k of kws) tags.appendChild(el('span', '', esc(k)));
+            e.appendChild(tags);
+        }
+    } else {
+        e.appendChild(el('div', 'spellmark', '術'));
+    }
+    return e;
+}
+
+function renderPips(box, n) {
+    box.innerHTML = '';
+    for (let i = 0; i < n; i++) box.appendChild(el('i'));
+}
+
+function renderConn() {
+    if (!S.room || !S.view) return;
+    const opp = S.room.seats[1 - S.view.me];
+    $('#oppConn').textContent = opp && !opp.connected ? '（接続待ち）' : '';
+}
+
+function render() {
+    const v = S.view;
+    if (!v) return;
+    show('game');
+    const me = v.me, op = 1 - me;
+    const P = v.players[me], O = v.players[op];
+    for (const u of [...P.field, ...O.field]) S.uidCard[u.uid] = u.id;
+    for (const c of P.hand) S.uidCard[c.uid] = c.id;
+
+    $('#oppName').textContent = O.name;
+    $('#oppTerr').textContent = O.territory; renderPips($('#oppTerrPips'), O.territory);
+    $('#oppHand').textContent = O.hand;
+    $('#oppDeck').textContent = O.deck;
+    $('#oppMana').textContent = `${O.mana}/${O.maxMana}`;
+    $('#myTerr').textContent = P.territory; renderPips($('#myTerrPips'), P.territory);
+    $('#myDeck').textContent = P.deck;
+    $('#myMana').textContent = `${P.mana}/${P.maxMana}`;
+    $('#oppBar').classList.toggle('turn', v.active === op && v.winner === null);
+    $('#myBar').classList.toggle('turn', v.active === me && v.winner === null);
+    renderConn();
+
+    // 場
+    const myTurn = !!v.hints;
+    for (const [box, side] of [[$('#oppField'), op], [$('#myField'), me]]) {
+        box.innerHTML = '';
+        for (const u of v.players[side].field) {
+            const e = cardFace(u.id, { unit: u });
+            e.dataset.uid = u.uid;
+            if (u.kw.includes('守護')) e.classList.add('guard');
+            if (u.sick && side === me) e.classList.add('sick');
+            if (side === me && myTurn && v.hints.attack[u.uid]) e.classList.add('ready');
+            e.onclick = () => onUnitTap(u, side);
+            box.appendChild(e);
+        }
+    }
+
+    // 手札
+    const hand = $('#hand'); hand.innerHTML = '';
+    if (!P.hand.length) hand.appendChild(el('div', 'empty', '手札なし'));
+    // 5枚までは1段、6枚からは2段。重ねると名前が読めなくなるので重ねない
+    const avail = Math.min(window.innerWidth, 520) - 20;
+    const perRow = P.hand.length <= 5 ? Math.max(P.hand.length, 1) : Math.ceil(P.hand.length / 2);
+    const hw = Math.floor(Math.min(78, (avail - 6 * (perRow - 1)) / perRow));
+    hand.style.setProperty('--hw', hw + 'px');
+    hand.style.maxWidth = '';
+    P.hand.forEach((c, i) => {
+        const e = cardFace(c.id, { cost: true });
+        e.dataset.hand = c.uid;
+        if (P.hand.length > 5 && i === perRow) hand.appendChild(el('div', 'break'));
+        if (myTurn && c.uid in v.hints.play) e.classList.add('playable');
+        if (!S.cards[c.id]?.inDeck) e.classList.add('bonus');
+        e.onclick = () => onHandTap(c);
+        hand.appendChild(e);
+    });
+
+    // ターン終了
+    const btn = $('#btnEnd');
+    btn.disabled = !myTurn;
+    btn.textContent = myTurn ? 'ターン終了' : '相手の番';
+    const nothingLeft = myTurn && !Object.keys(v.hints.play).length && !Object.keys(v.hints.attack).length;
+    btn.classList.toggle('go', nothingLeft);
+
+    // 選択中の状態が今も有効か
+    if (S.sel) {
+        if (S.sel.mode === 'attack' && !(myTurn && v.hints.attack[S.sel.uid])) S.sel = null;
+        if (S.sel && S.sel.mode === 'target' && S.sel.kind === 'play' && !(myTurn && S.sel.uid in v.hints.play)) S.sel = null;
+        if (S.sel && S.sel.kind === 'tobidasu' && !(v.pending && v.pending.type === 'tobidasu')) S.sel = null;
+    }
+    renderSelection();
+
+    // 割り込み・決着
+    if (v.winner !== null) {
+        btn.disabled = false;
+        btn.textContent = '結果';
+        if (!S.resultHidden) renderResult();
+        return;
+    }
+    if (S.sheetKind === 'result') closeSheet();
+    if (v.pending && v.pending.type === 'tobidasu') {
+        if (!S.sel && S.sheetKind !== 'pending' && S.sheetKind !== 'modes') showPending();
+    } else if (S.sheetKind === 'pending') closeSheet();
+}
+
+function renderSelection() {
+    const v = S.view;
+    document.querySelectorAll('.selected,.targetable').forEach(e => e.classList.remove('selected', 'targetable', 'mine'));
+    const hint = $('#hint');
+    hint.className = 'hint';
+    hint.innerHTML = '';
+    if (!v) return;
+    if (!S.sel) {
+        if (v.winner === null && v.pending && v.pending.type === 'wait') {
+            hint.className = 'hint on';
+            hint.textContent = '相手が選んでいます…';
+        }
+        return;
+    }
+    hint.className = 'hint on';
+    const cancel = el('button', 'btn', 'やめる');
+    cancel.onclick = () => { const back = S.sel && S.sel.kind === 'tobidasu'; S.sel = null; renderSelection(); if (back) showPending(); };
+    if (S.sel.mode === 'attack') {
+        uidEl(S.sel.uid)?.classList.add('selected');
+        let face = false;
+        for (const t of S.sel.targets) {
+            if (t === 'face') { face = true; $('#oppBar').classList.add('targetable'); }
+            else uidEl(t)?.classList.add('targetable');
+        }
+        hint.appendChild(el('span', '', face ? 'どこを攻撃する？<small>上の欄をタップで直接攻撃</small>' : 'どこを攻撃する？'));
+        const info = el('button', 'btn', 'くわしく');
+        const uid = S.sel.uid;
+        info.onclick = () => { const u = findUnitInView(uid); if (u) showDetail(u.id, { unit: u }); };
+        hint.append(info, cancel);
+    } else {
+        for (const t of S.sel.targets) {
+            const e = uidEl(t);
+            if (!e) continue;
+            e.classList.add('targetable');
+            if (e.parentElement.id === 'myField') e.classList.add('mine');
+        }
+        const c = S.cards[S.sel.cardId];
+        const phrase = c.modes && S.sel.choice != null ? c.modes[S.sel.choice].target : c.target;
+        hint.appendChild(el('span', '', `「${esc(c.name)}」の対象<small>${esc(phrase || '')}を選ぶ</small>`));
+        hint.appendChild(cancel);
+    }
+}
+
+function findUnitInView(uid) {
+    for (const p of S.view.players) { const u = p.field.find(x => x.uid === uid); if (u) return u; }
+    return null;
+}
+
+// ============================================================
+// 操作
+// ============================================================
+
+function onHandTap(c) {
+    if (S.pumping) return;
+    const v = S.view;
+    if (S.sel && S.sel.mode === 'target') { S.sel = null; renderSelection(); }
+    const playable = v.hints && c.uid in v.hints.play;
+    let why = null;
+    if (!playable) {
+        const d = S.cards[c.id];
+        const P = v.players[v.me];
+        if (v.winner !== null) why = null;
+        else if (!v.hints) why = '自分のターンに出せる';
+        else if (d.cost > P.mana) why = `マナが足りない（あと${d.cost - P.mana}）`;
+        else if (d.type === '人' && P.field.length >= (S.rules.fieldMax || 5)) why = '場がいっぱい';
+        else why = '対象がいないので使えない';
+    }
+    showDetail(c.id, {
+        why,
+        action: playable ? {
+            label: S.cards[c.id].type === '術' ? '使う' : '出す',
+            run: () => {
+                closeSheet();
+                const t = v.hints.play[c.uid];
+                const go = (targets, choice) => {
+                    const extra = choice == null ? {} : { choice };
+                    if (targets && targets.length) { S.sel = { mode: 'target', kind: 'play', uid: c.uid, cardId: c.id, targets, choice }; renderSelection(); }
+                    else act({ type: 'play', uid: c.uid, ...extra });
+                };
+                if (t && t.modes) showModes(c.id, t.modes, i => go(t.modes[i].targets, i));
+                else go(t, null);
+            },
+        } : null,
+    });
+}
+
+function onUnitTap(u, side) {
+    if (S.pumping) return;
+    const v = S.view;
+    if (S.sel) {
+        if (S.sel.targets.includes(u.uid)) {
+            if (S.sel.mode === 'attack') return act({ type: 'attack', uid: S.sel.uid, target: u.uid });
+            const extra = S.sel.choice == null ? {} : { choice: S.sel.choice };
+            if (S.sel.kind === 'play') return act({ type: 'play', uid: S.sel.uid, target: u.uid, ...extra });
+            if (S.sel.kind === 'tobidasu') return act({ type: 'tobidasu', play: true, target: u.uid, ...extra });
+        }
+        if (S.sel.mode === 'attack' && S.sel.uid === u.uid) { S.sel = null; renderSelection(); return; }
+        if (S.sel.mode === 'attack' && side === v.me && v.hints?.attack[u.uid]) {
+            S.sel = { mode: 'attack', uid: u.uid, targets: v.hints.attack[u.uid] }; renderSelection(); return;
+        }
+        if (S.sel.mode === 'target') return; // 対象選び中は他を触っても何もしない
+        S.sel = null; renderSelection();
+    }
+    if (side === v.me && v.hints && v.hints.attack[u.uid]) {
+        S.sel = { mode: 'attack', uid: u.uid, targets: v.hints.attack[u.uid] };
+        renderSelection();
+        return;
+    }
+    let why = null;
+    if (side === v.me && v.hints && v.winner === null) {
+        if (u.kw.includes('攻撃できない')) why = 'この人は攻撃できない';
+        else if (u.stun) why = '攻撃不能（次の自分のターンが終わるまで）';
+        else if (u.atk <= 0) why = '攻撃力0なので攻撃できない';
+        else if (u.sick) why = '出したターンは攻撃できない';
+        else why = 'このターンはもう攻撃した';
+    }
+    showDetail(u.id, { unit: u, why });
+}
+
+$('#oppBar').addEventListener('click', e => {
+    if (e.target.closest('#btnMenu')) return;
+    if (S.sel && S.sel.mode === 'attack' && S.sel.targets.includes('face')) act({ type: 'attack', uid: S.sel.uid, target: 'face' });
+});
+$('#btnEnd').onclick = () => {
+    if (S.view && S.view.winner !== null) { S.resultHidden = false; renderResult(); return; }
+    if (!S.pumping && S.view?.hints) act({ type: 'end' });
+};
+$('#logLine').onclick = showLog;
+$('#btnMenu').onclick = () => {
+    S.sheetKind = 'menu';
+    openSheet(`<h2>メニュー</h2>
+      <button class="btn" data-a="log">ログ</button>
+      <button class="btn" data-a="cards">カード一覧</button>
+      <button class="btn" data-a="rules">ルール</button>
+      <button class="btn" data-a="give">降参する</button>
+      <button class="btn ghost" data-a="close">閉じる</button>`, b => {
+        b.onclick = e => {
+            const a = e.target.dataset.a;
+            if (a === 'log') showLog();
+            if (a === 'cards') showCardList();
+            if (a === 'rules') showRules();
+            if (a === 'close') closeSheet();
+            if (a === 'give') {
+                if (S.view?.winner !== null) return closeSheet();
+                if (confirm('降参する？')) { closeSheet(); act({ type: 'surrender' }); }
+            }
+        };
+    });
+};
+
+// ============================================================
+// 重ね表示の中身
+// ============================================================
+
+function effectsHTML(c) {
+    const parts = c.effects.map(e => `<div>${e.name ? `<b>【${esc(e.name)}】</b>` : ''}${esc(e.text)}</div>`);
+    return parts.join('');
+}
+
+/** X の入ったカードに、X の意味と今の値を添える */
+function xNote(c) {
+    if (!c.effects.some(e => /X/.test(e.text))) return '';
+    const v = S.view;
+    const now = v && v.hints ? `（今使うと X=${(v.players[v.me].played || 0) + 1}）` : '';
+    return `<div class="meta">X＝このターンに使ったカードの枚数（これも含む）${now}</div>`;
+}
+
+function kwHelpHTML(kws) {
+    if (!kws.length) return '';
+    return `<div class="kwhelp">${kws.map(k => `<div><b>${esc(k)}</b>${esc(S.kwHelp[k] || '')}</div>`).join('')}</div>`;
+}
+
+function showDetail(id, { unit = null, action = null, why = null } = {}) {
+    const c = S.cards[id];
+    S.sheetKind = 'detail';
+    const kws = unit ? [...new Set([...unit.kw, ...c.keywords.filter(k => k === 'トリガー')])] : c.keywords;
+    const stats = c.type === '人'
+        ? (unit ? `攻撃 ${unit.atk} ・ 体力 ${unit.hp - unit.dmg}/${unit.hp}` : `攻撃 ${c.atk} ・ 体力 ${c.hp}`)
+        : '術（使ったらすぐ効いて捨て札へ）';
+    openSheet(`
+      <div class="detail">
+        <div class="slot"></div>
+        <div class="info">
+          <div class="title">${esc(c.name)}</div>
+          <div class="meta">コスト ${c.cost} ・ ${stats}</div>
+          <div class="fx">${effectsHTML(c) || '<span class="meta">効果なし</span>'}</div>
+          ${xNote(c)}
+          ${c.quote ? `<div class="quote">「${esc(c.quote)}」</div>` : ''}
+        </div>
+      </div>
+      ${kwHelpHTML(kws)}
+      ${why ? `<div class="why">${esc(why)}</div>` : ''}
+      <div class="row">
+        ${action ? `<button class="btn primary" data-a="go">${esc(action.label)}</button>` : ''}
+        <button class="btn" data-a="close">閉じる</button>
+      </div>`, b => {
+        b.querySelector('.slot').replaceWith(cardFace(id, { unit, big: true }));
+        b.querySelector('[data-a=close]').onclick = closeSheet;
+        if (action) b.querySelector('[data-a=go]').onclick = action.run;
+    });
+}
+
+function showPending() {
+    const p = S.view.pending;
+    const c = S.cards[p.id];
+    const doIt = c.type === '術' ? '使う' : '出す', canDo = c.type === '術' ? '使える' : '出せる';
+    const fromDeck = p.source === 'castTop';
+    S.sheetKind = 'pending';
+    openSheet(`
+      <h2>${fromDeck ? '山札から！' : 'トリガー！'}</h2>
+      <div class="detail">
+        <div class="slot"></div>
+        <div class="info">
+          <div class="title">${esc(c.name)}</div>
+          <div class="meta">${fromDeck ? `山札の一番上。タダで${doIt}` : `縄張りから手札に入った。タダで${canDo}`}</div>
+          <div class="fx">${effectsHTML(c)}</div>
+        </div>
+      </div>
+      ${p.canPlay ? '' : `<div class="why">${c.type === '術' ? '対象がいないので使えない' : '場がいっぱいで出せない'}。手札に入る</div>`}
+      <div class="row">
+        ${p.canPlay ? `<button class="btn primary" data-a="go">タダで${doIt}</button>` : ''}
+        ${p.canPlay && p.forced ? '' : '<button class="btn" data-a="keep">手札に入れる</button>'}
+      </div>`, b => {
+        b.querySelector('.slot').replaceWith(cardFace(p.id, { big: true }));
+        const keep = b.querySelector('[data-a=keep]');
+        if (keep) keep.onclick = () => { closeSheet(); act({ type: 'tobidasu', play: false }); };
+        const go = b.querySelector('[data-a=go]');
+        if (go) go.onclick = () => {
+            closeSheet();
+            const run = (targets, choice) => {
+                const extra = choice == null ? {} : { choice };
+                if (targets && targets.length) { S.sel = { mode: 'target', kind: 'tobidasu', uid: p.uid, cardId: p.id, targets, choice }; renderSelection(); }
+                else act({ type: 'tobidasu', play: true, ...extra });
+            };
+            if (p.modes) showModes(p.id, p.modes, i => run(p.modes[i].targets, i), showPending);
+            else run(p.targets, null);
+        };
+    });
+}
+
+/** 「選択」のカード: どれを使うか選ばせる */
+function showModes(cardId, modes, onPick, onCancel = closeSheet) {
+    const c = S.cards[cardId];
+    S.sheetKind = 'modes';
+    openSheet(`<h2>「${esc(c.name)}」どっちにする？</h2>
+      ${c.modes.map((m, i) => `<button class="btn mode" data-i="${i}" ${modes[i].ok ? '' : 'disabled'}>${esc(m.text)}${modes[i].ok ? '' : '<small>（今は使えない）</small>'}</button>`).join('')}
+      <button class="btn ghost" data-a="cancel">やめる</button>`, b => {
+        b.querySelectorAll('[data-i]').forEach(btn => btn.onclick = () => { closeSheet(); onPick(+btn.dataset.i); });
+        b.querySelector('[data-a=cancel]').onclick = () => { closeSheet(); if (onCancel !== closeSheet) onCancel(); };
+    });
+}
+
+function resultText(winner, reason, me) {
+    const title = winner === 'draw' ? '引き分け' : (winner === me ? '勝ち！' : '負け…');
+    const cls = winner === 'draw' ? '' : (winner === me ? 'win' : 'lose');
+    const why = {
+        direct: '縄張り0のところに直接攻撃',
+        deckout: S.rules.deckOut === 'territory' ? '山札も縄張りも尽きて、引けなくなった' : '山札切れ。縄張りの枚数で決着',
+        surrender: '降参',
+    }[reason] || '';
+    return { title, cls, why };
+}
+
+function renderResult() {
+    const v = S.view;
+    const r = resultText(v.winner, v.endReason, v.me);
+    const reqd = S.room && S.room.rematch.includes(v.me);
+    const oppReq = S.room && S.room.rematch.includes(1 - v.me);
+    S.sheetKind = 'result';
+    openSheet(`
+      <p class="result ${r.cls}">${r.title}</p>
+      <p class="reason">${esc(r.why)}</p>
+      ${oppReq && !reqd ? '<p class="reason">相手はもう一戦したがってる</p>' : ''}
+      <div class="row">
+        <button class="btn primary" data-a="again" ${reqd ? 'disabled' : ''}>${reqd ? '相手を待っています' : 'もう一戦'}</button>
+        <button class="btn" data-a="top">トップへ</button>
+      </div>
+      <button class="btn ghost" data-a="board">盤面を見る</button>`, b => {
+        b.querySelector('[data-a=again]').onclick = () => socket.emit('rematch');
+        b.querySelector('[data-a=top]').onclick = goTop;
+        b.querySelector('[data-a=board]').onclick = () => { S.resultHidden = true; closeSheet(); };
+    });
+}
+
+function showLog() {
+    S.sheetKind = 'log';
+    const lines = S.log.slice(-80).map(l => typeof l === 'string' ? `<div>${esc(l)}</div>` : `<div class="turnline">── ${esc(l.text)} ──</div>`).join('');
+    openSheet(`<h2>ログ</h2><div class="loglist">${lines || '<span class="meta">まだ何もない</span>'}</div><button class="btn" data-a="close">閉じる</button>`, b => {
+        b.querySelector('[data-a=close]').onclick = closeSheet;
+        b.scrollTop = b.scrollHeight;
+    });
+}
+
+function showCardList() {
+    S.sheetKind = 'cards';
+    const ids = Object.keys(S.cards);
+    const inDeck = ids.filter(id => S.cards[id].inDeck);
+    const others = ids.filter(id => !S.cards[id].inDeck);
+    const cell = id => {
+        const c = S.cards[id];
+        const stat = c.type === '人' ? `${c.atk}/${c.hp}` : '術';
+        const kw = c.keywords.length ? `［${c.keywords.join('・')}］` : '';
+        const fx = c.effects.map(e => (e.name ? `【${e.name}】` : '') + e.text).join(' ');
+        return `<div class="cell" data-id="${esc(id)}"><div class="slot"></div><div><div class="t">${esc(c.name)}</div><div class="d">コスト${c.cost} ${stat} ${esc(kw)}<br>${esc(fx)}</div></div></div>`;
+    };
+    const probs = S.problems.length
+        ? `<div class="problems"><b>cards.csv の直す所</b><br>${S.problems.map(p => `${p.line}行目 ${esc(p.name || p.id)}：${p.errors.map(esc).join(' / ')}`).join('<br>')}</div>`
+        : '';
+    openSheet(`<h2>カード一覧（デッキ ${inDeck.length}枚）</h2>${probs}
+      <div class="cardgrid">${inDeck.map(cell).join('')}</div>
+      ${others.length ? `<h2>効果で出てくるもの</h2><div class="cardgrid">${others.map(cell).join('')}</div>` : ''}
+      <button class="btn" data-a="close">閉じる</button>`, b => {
+        b.querySelectorAll('.cell').forEach(c => {
+            c.querySelector('.slot').replaceWith(cardFace(c.dataset.id, {}));
+            c.onclick = () => showDetail(c.dataset.id, {});
+        });
+        b.querySelector('[data-a=close]').onclick = closeSheet;
+    });
+}
+
+function showRules() {
+    S.sheetKind = 'rules';
+    const R = S.rules;
+    openSheet(`<h2>ルール</h2>
+      <div class="rules">
+        <h3>準備</h3>
+        <ul>
+          <li>デッキは${S.deck.length}枚（全部ちがうカード）。山札から${R.territory}枚を裏向きで「縄張り」にし、${R.openingHand}枚が手札</li>
+          <li>先攻は縄張り${R.firstTerritory ?? R.territory}枚で、最初のターンはカードを引かない。後攻は「おまけ」（0コストでマナ+1）を1枚もらう</li>
+        </ul>
+        <h3>自分のターン</h3>
+        <ul>
+          <li>カードを1枚引く。マナの上限が1増えて（最大${R.maxMana}）、全部回復する</li>
+          <li>マナを払って手札の人を場に出す（${R.fieldMax}人まで）／術を使う。順番は自由</li>
+          <li>場の人で攻撃する。出したターンは攻撃できない（速攻・突撃は例外）</li>
+        </ul>
+        <h3>攻撃</h3>
+        <ul>
+          <li>相手の人を殴ると、お互いに攻撃力ぶんのダメージ。ダメージは次のターンにも残る</li>
+          <li>相手の場に「守護」持ちがいなければ、相手に直接攻撃できる。当たると相手の縄張りが1枚、相手の手札に入る</li>
+          <li>戦闘で倒された人の持ち主も、縄張りを1枚手札に入れる（術で倒されたときは入らない）</li>
+          <li>縄張りから入ったカードが「トリガー」持ちなら、その場でタダで出せる</li>
+        </ul>
+        <h3>勝ち負け</h3>
+        <ul>
+          <li>縄張りが0枚の相手に直接攻撃したら勝ち</li>
+          <li>${R.deckOut === 'territory' ? '山札が無いときは、引く代わりに縄張りが1枚手札に入る。縄張りも無くて引けなかったら負け' : '山札が無くて引けなくなったら、縄張りの多い方の勝ち（同じなら引き分け）'}</li>
+        </ul>
+        <h3>キーワード</h3>
+        ${kwHelpHTML(Object.keys(S.kwHelp))}
+      </div>
+      <button class="btn" data-a="close">閉じる</button>`, b => { b.querySelector('[data-a=close]').onclick = closeSheet; });
+}
