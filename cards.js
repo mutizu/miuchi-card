@@ -14,16 +14,16 @@ const path = IS_NODE ? require('path') : null;
 const CSV_PATH = IS_NODE ? path.join(__dirname, 'cards.csv') : null;
 const PHOTO_DIR = IS_NODE ? path.join(__dirname, 'photos') : null;
 
-const KEYWORDS = ['速攻', '突撃', '守護', '守護無視', '必殺', '2回攻撃', 'トリガー', '攻撃できない'];
+const KEYWORDS = ['疾走', '突進', '守護', '守護無視', '必殺', '2回攻撃', 'トリガー', '攻撃できない'];
 const KEYWORD_HELP = {
-    '速攻': '出したターンから、何にでも攻撃できる',
-    '突撃': '出したターンから、相手の人に攻撃できる（直接攻撃はできない）',
+    '疾走': '出したターンから、何にでも攻撃できる',
+    '突進': '出したターンから、相手の人に攻撃できる（直接攻撃はできない）',
     '守護': 'これが場にいる間、相手は守護持ちの人にしか攻撃できない',
     '守護無視': '相手に守護持ちがいても、好きな人や相手に直接攻撃できる',
     '攻撃できない': 'この人は自分からは攻撃できない（攻撃されたら攻撃力ぶん殴り返す）',
     '必殺': '戦闘でダメージを与えた人を必ず倒す',
     '2回攻撃': '1ターンに2回攻撃できる',
-    'トリガー': '縄張りから手札に入ったとき、タダで出せる（術ならタダで使える）',
+    'トリガー': 'シールドから手札に入ったとき、タダで出せる（術ならタダで使える）',
 };
 const TIMINGS = ['登場時', '退場時', '攻撃時', 'ターン終了時'];
 
@@ -41,6 +41,7 @@ const SELECTORS = [
     ['人全員', { side: 'any', mode: 'all' }],
     ['人1体', { side: 'any', mode: 'choose' }],
     ['この人', { side: 'me', mode: 'self' }],
+    ['出した人', { side: 'me', mode: 'summoned' }], // 同じ効果の中で「〜を出す」で出した人
 ].sort((a, b) => b[0].length - a[0].length);
 
 // ------------------------------------------------------------
@@ -107,8 +108,8 @@ function parseAction(raw) {
     }
     if ((m = s.match(/^カードを(\d+)枚引く$/))) return { op: 'draw', n: +m[1] };
     if ((m = s.match(/^「(.+?)」を(?:(\d+)体)?出す$/))) return { op: 'summon', token: m[1], n: m[2] ? +m[2] : 1 };
-    if ((m = s.match(/^縄張りを(\d+)枚増やす$/))) return { op: 'addTerritory', n: +m[1] };
-    if ((m = s.match(/^相手の縄張りを(\d+)枚削る$/))) return { op: 'breakOpp', n: +m[1] };
+    if ((m = s.match(/^(?:シールド|縄張り)を(\d+)枚増やす$/))) return { op: 'addTerritory', n: +m[1] };
+    if ((m = s.match(/^相手の(?:シールド|縄張り)を(\d+)枚(?:削る|割る|ブレイク)$/))) return { op: 'breakOpp', n: +m[1] };
     if ((m = s.match(/^マナを(\d+)増やす$/))) return { op: 'mana', n: +m[1] };
     if (/^(追加ターンを行う|追加ターン|もう1ターン行う)$/.test(s)) return { op: 'extraTurn' };
     if (/^山札(の一番上|の上から1枚|から1枚)をタダで(出す|使う)$/.test(s)) return { op: 'castTop' };
@@ -206,7 +207,7 @@ function buildCards(csvText, hasImage = () => true) {
         if (type !== '人' && type !== '術') errors.push(`種類は「人」か「術」（今は「${type}」）`);
 
         const keywords = get(r, 'キーワード').split(/[・、,\s]+/).map(norm).filter(Boolean)
-            .map(k => ({ 'とびだす': 'トリガー', 'かばう': '守護', 'かばう無視': '守護無視' }[k] || k)); // 別名でも読めるように
+            .map(k => ({ 'とびだす': 'トリガー', 'かばう': '守護', 'かばう無視': '守護無視', '速攻': '疾走', '突撃': '突進' }[k] || k)); // 別名でも読めるように
         for (const k of keywords) if (!KEYWORDS.includes(k)) errors.push(`キーワード「${k}」は無い（使えるのは ${KEYWORDS.join('・')}）`);
 
         const def = {

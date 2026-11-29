@@ -275,9 +275,9 @@ function noteEvent(e, view) {
             : `「${nameOfUid(e.uid)}」→「${nameOfUid(e.target)}」`; break;
         case 'destroy': line = `「${nameOfUid(e.uid)}」が倒れた`; break;
         case 'bounce': line = `「${nameOfUid(e.uid)}」が手札に戻った`; break;
-        case 'territory': line = `${W(e.side)}の縄張りが1枚手札に（残り${e.left}）${e.id ? `：「${cardName(e.id)}」` : ''}`; break;
+        case 'territory': line = `${W(e.side)}のシールドが1枚手札に（残り${e.left}）${e.id ? `：「${cardName(e.id)}」` : ''}`; break;
         case 'burn': line = `${W(e.side)}の手札がいっぱいで「${cardName(e.id)}」を捨てた`; break;
-        case 'deckempty': line = `${W(e.side)}の山札が空。代わりに縄張りから引く`; break;
+        case 'deckempty': line = `${W(e.side)}の山札が空。代わりにシールドから引く`; break;
         case 'end': line = resultText(e.winner, e.reason, me).title; break;
     }
     if (line) {
@@ -385,7 +385,7 @@ async function playEvents(events, view) {
                 const pips = bar.querySelector('.pips');
                 const last = pips && pips.lastElementChild;
                 if (last) await done(last.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(2.2)', opacity: 0 }], { duration: 380, fill: 'forwards' }), 380);
-                if (e.side === me && e.id) toast(`縄張りから「${cardName(e.id)}」が手札に`);
+                if (e.side === me && e.id) toast(`シールドから「${cardName(e.id)}」が手札に`);
                 break;
             }
             case 'burn': toast(`手札がいっぱいで「${cardName(e.id)}」を捨てた`); break;
@@ -747,7 +747,7 @@ function showPending() {
         <div class="slot"></div>
         <div class="info">
           <div class="title">${esc(c.name)}</div>
-          <div class="meta">${fromDeck ? `山札の一番上。タダで${doIt}` : `縄張りから手札に入った。タダで${canDo}`}</div>
+          <div class="meta">${fromDeck ? `山札の一番上。タダで${doIt}` : `シールドから手札に入った。タダで${canDo}`}</div>
           <div class="fx">${effectsHTML(c)}</div>
         </div>
       </div>
@@ -789,8 +789,8 @@ function resultText(winner, reason, me) {
     const title = winner === 'draw' ? '引き分け' : (winner === me ? '勝ち！' : '負け…');
     const cls = winner === 'draw' ? '' : (winner === me ? 'win' : 'lose');
     const why = {
-        direct: '縄張り0のところに直接攻撃',
-        deckout: S.rules.deckOut === 'territory' ? '山札も縄張りも尽きて、引けなくなった' : '山札切れ。縄張りの枚数で決着',
+        direct: 'シールド0のところに直接攻撃',
+        deckout: S.rules.deckOut === 'territory' ? '山札もシールドも尽きて、引けなくなった' : '山札切れ。シールドの枚数で決着',
         surrender: '降参',
     }[reason] || '';
     return { title, cls, why };
@@ -860,26 +860,26 @@ function showRules() {
       <div class="rules">
         <h3>準備</h3>
         <ul>
-          <li>デッキは${S.deck.length}枚（全部ちがうカード）。山札から${R.territory}枚を裏向きで「縄張り」にし、${R.openingHand}枚が手札</li>
-          <li>先攻は縄張り${R.firstTerritory ?? R.territory}枚で、最初のターンはカードを引かない。後攻は「おまけ」（0コストでマナ+1）を1枚もらう</li>
+          <li>デッキは${S.deck.length}枚（全部ちがうカード）。山札から${R.territory}枚を裏向きで「シールド」にし、${R.openingHand}枚が手札</li>
+          <li>${R.firstTerritory != null && R.firstTerritory !== R.territory ? `先攻はシールド${R.firstTerritory}枚で、` : '先攻は'}最初のターンにカードを引かない。後攻は「おまけ」（0コストでマナ+1）を1枚もらう</li>
         </ul>
         <h3>自分のターン</h3>
         <ul>
           <li>カードを1枚引く。マナの上限が1増えて（最大${R.maxMana}）、全部回復する</li>
           <li>マナを払って手札の人を場に出す（${R.fieldMax}人まで）／術を使う。順番は自由</li>
-          <li>場の人で攻撃する。出したターンは攻撃できない（速攻・突撃は例外）</li>
+          <li>場の人で攻撃する。出したターンは攻撃できない（疾走・突進は例外）</li>
         </ul>
         <h3>攻撃</h3>
         <ul>
           <li>相手の人を殴ると、お互いに攻撃力ぶんのダメージ。ダメージは次のターンにも残る</li>
-          <li>相手の場に「守護」持ちがいなければ、相手に直接攻撃できる。当たると相手の縄張りが1枚、相手の手札に入る</li>
-          <li>戦闘で倒された人の持ち主も、縄張りを1枚手札に入れる（術で倒されたときは入らない）</li>
-          <li>縄張りから入ったカードが「トリガー」持ちなら、その場でタダで出せる</li>
+          <li>相手の場に「守護」持ちがいなければ、相手に直接攻撃できる。当たると相手のシールドが1枚、相手の手札に入る</li>
+          <li>${R.battleDeathBreaks ? '戦闘で倒された人の持ち主も、シールドを1枚手札に入れる（術で倒されたときは入らない）' : '人が倒されてもシールドは割れない。割れるのは直接攻撃を受けたときだけ'}</li>
+          <li>シールドから入ったカードが「トリガー」持ちなら、その場でタダで出せる</li>
         </ul>
         <h3>勝ち負け</h3>
         <ul>
-          <li>縄張りが0枚の相手に直接攻撃したら勝ち</li>
-          <li>${R.deckOut === 'territory' ? '山札が無いときは、引く代わりに縄張りが1枚手札に入る。縄張りも無くて引けなかったら負け' : '山札が無くて引けなくなったら、縄張りの多い方の勝ち（同じなら引き分け）'}</li>
+          <li>シールドが0枚の相手に直接攻撃したら勝ち</li>
+          <li>${R.deckOut === 'territory' ? '山札が無いときは、引く代わりにシールドが1枚手札に入る。シールドも無くて引けなかったら負け' : '山札が無くて引けなくなったら、シールドの多い方の勝ち（同じなら引き分け）'}</li>
         </ul>
         <h3>キーワード</h3>
         ${kwHelpHTML(Object.keys(S.kwHelp))}

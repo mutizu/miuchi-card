@@ -1,23 +1,23 @@
 // engine.js — 対戦のルール本体。サーバーだけが持つ（画面はこの結果を表示するだけ）
 //
-// 骨組みは蟲神器、マナと殴り合いはシャドバ寄り（ユーザーの指定）:
-//   - デッキ20枚。開始時に山札から6枚を裏向きで「縄張り」に、4枚を手札に
+// 骨組みは蟲神器→デュエマのシールド、マナと殴り合いはシャドバ寄り（ユーザーの指定）:
+//   - デッキ20枚。開始時に山札から4枚を裏向きで「シールド」に（両者4枚）、4枚を手札に
 //   - マナは毎ターン最大+1（上限10）、ターンの始めに全回復
 //   - 人は攻撃/体力を持ち、殴り合うと互いにダメージ。ダメージはターンをまたいで残る
-//   - 出したターンは攻撃できない（速攻・突撃は例外）
-//   - 相手の場に「守護」持ちがいなければ直接攻撃できる。当たると相手の縄張りが1枚手札に入る
+//   - 出したターンは攻撃できない（疾走・突進は例外）
+//   - 相手の場に「守護」持ちがいなければ直接攻撃できる。当たると相手のシールドが1枚手札に入る
 //     （蟲神器式の「場が空のときだけ」も directAttack で選べる。CPU戦で測ると引き分けが2割出たので外した）
-//   - 先攻有利を消すため、先攻は縄張り4枚、後攻は「おまけ」（0コスト・マナ+1）を1枚もらう
-//   - 戦闘で倒された人の持ち主も、縄張りを1枚手札に入れる（術の効果で倒されたときは入らない）
-//   - 縄張りが0枚のときに直接攻撃されたら負け
-//   - 山札が無いときは、引く代わりに自分の縄張りが1枚手札に入る。縄張りも無くて引けなかったら負け
-//     （蟲神器式の「縄張りの多い方の勝ち」は deckOut:'compare'。術を半分にしたデッキだと引き分けが2割出たので外した）
+//   - 先攻は最初のターンに引かない。後攻は「おまけ」（0コスト・マナ+1）を1枚もらう
+//   - 人が倒されてもシールドは割れない（デュエマ式。割れるのは直接攻撃とカードの効果だけ）
+//   - シールドが0枚のときに直接攻撃されたら負け
+//   - 山札が無いときは、引く代わりに自分のシールドが1枚手札に入る。シールドも無くて引けなかったら負け
+//     （「シールドの多い方の勝ち」は deckOut:'compare'。今のルールだと引き分けが9割近くになるので使わない）
 
 (function () {
 'use strict';
 
 const RULES = {
-    territory: 6,
+    territory: 4,               // シールドの枚数（両者同じ）
     openingHand: 4,
     secondHandBonus: 0,      // 後攻の初期手札の上乗せ
     firstPlayerDraws: false, // 先攻1ターン目にドローするか
@@ -25,11 +25,11 @@ const RULES = {
     fieldMax: 5,
     handMax: 9,
     directAttack: 'anytime',    // 'anytime'＝守護持ちがいなければいつでも / 'emptyField'＝相手の場が空のときだけ（蟲神器式）
-    battleDeathBreaks: true,    // 戦闘で倒された人の持ち主も縄張りを1枚手札に入れる
+    battleDeathBreaks: false,   // true なら戦闘で倒された人の持ち主もシールドを1枚手札に入れる（蟲神器式）。今はデュエマ式で割れない
     secondBonusCard: 't02',     // 後攻が最初に手札にもらうおまけカードの id（t02＝0コストでマナ+1）
-    firstTerritory: 4,          // 先攻だけ縄張りの枚数を変える（null なら territory と同じ）
+    firstTerritory: null,       // 先攻だけシールドの枚数を変える（null なら territory と同じ）
     secondStartMana: 0,         // 後攻の最大マナの初期値（1 なら後攻1ターン目から2マナ）
-    deckOut: 'territory',       // 山札が無くて引けないとき: 'compare'＝縄張りの多い方の勝ち / 'territory'＝代わりに縄張りを1枚手札へ（それも無ければ負け）
+    deckOut: 'territory',       // 山札が無くて引けないとき: 'compare'＝シールドの多い方の勝ち / 'territory'＝代わりにシールドを1枚手札へ（それも無ければ負け）
 };
 
 function mulberry32(seed) {
@@ -220,10 +220,10 @@ function endTurn(s, pi) {
 }
 
 // ------------------------------------------------------------
-// 縄張り
+// シールド
 // ------------------------------------------------------------
 
-/** 縄張りを n 枚手札へ。トリガー持ちは割り込みの選択を積む */
+/** シールドを n 枚手札へ。トリガー持ちは割り込みの選択を積む */
 function breakTerritory(s, pi, n, cause) {
     const p = s.players[pi];
     for (let k = 0; k < n; k++) {
@@ -275,6 +275,8 @@ function resolveTargets(s, ctx, sel) {
             const u = findUnit(s, ctx.selfUid);
             return u && hpLeft(u) > 0 ? [u] : [];
         }
+        case 'summoned':
+            return (ctx.summoned || []).filter(u => findUnit(s, u.uid) && hpLeft(u) > 0);
         case 'choose': {
             if (ctx.target == null) return [];
             const ok = candidates(s, ctx.side, sel, ctx.selfUid).find(u => u.uid === ctx.target);
@@ -297,6 +299,7 @@ function damage(s, u, n, src) {
 }
 
 function runEffect(s, ctx, eff) {
+    ctx = { ...ctx, summoned: [] }; // 「出した人」はその効果の中で出した人だけ
     emit(s, { t: 'effect', side: ctx.side, id: ctx.cardId, uid: ctx.selfUid, name: eff.name, timing: eff.timing });
     const actions = eff.modes ? (eff.modes[ctx.choice] || eff.modes[0]).actions : eff.actions;
     for (const a of actions) {
@@ -347,7 +350,9 @@ function runAction(s, ctx, a) {
                 for (let i = 0; i < a.n; i++) {
                     if (!a.tokenId || p.field.length >= s.rules.fieldMax) break;
                     const u = makeUnit(s, ctx.side, a.tokenId);
+                    u.token = true; // 効果で出した人は、デッキのカードの写しでも、倒れたら消える
                     p.field.push(u);
+                    (ctx.summoned = ctx.summoned || []).push(u);
                     emit(s, { t: 'summon', side: ctx.side, unit: { ...u } });
                 }
                 break;
@@ -432,8 +437,8 @@ function canAttack(u, toFace) {
     if (u.atk <= 0) return false;
     if (u.attacks >= (hasKw(u, '2回攻撃') ? 2 : 1)) return false;
     if (!u.sick) return true;
-    if (hasKw(u, '速攻')) return true;
-    if (hasKw(u, '突撃') && !toFace) return true;
+    if (hasKw(u, '疾走')) return true;
+    if (hasKw(u, '突進') && !toFace) return true;
     return false;
 }
 
@@ -591,7 +596,7 @@ function applyInner(s, pi, action) {
 }
 
 // ------------------------------------------------------------
-// 画面向けの見え方（相手の手札・縄張り・山札は隠す）
+// 画面向けの見え方（相手の手札・シールド・山札は隠す）
 // ------------------------------------------------------------
 
 function unitView(u) {

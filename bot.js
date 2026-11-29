@@ -34,10 +34,13 @@ function unitValue(u) {
     return v;
 }
 
-// 縄張りは命でもあり手札の元でもある。少なくなるほど1枚が重い
+// シールドは命でもあり手札の元でもある。少なくなるほど1枚が重い
+// シールド1枚の重さ。2だと人を倒す方ばかり選んで盤面が詰まり、山札切れで決着していた。
+// 5にするとデュエマの遊び方に近く、シールドを割りに行く（試験用に SHIELD_W で変えられる）
+const SHIELD_W = typeof process !== 'undefined' && process.env && process.env.SHIELD_W ? +process.env.SHIELD_W : 5;
 function territoryValue(n) {
     if (n <= 0) return -6;
-    return n * 2 + (n <= 2 ? 3 - n : 0) * 2;
+    return n * SHIELD_W + (n <= 2 ? 3 - n : 0) * 2;
 }
 
 function evaluate(s, me) {
