@@ -244,3 +244,10 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .btn.mode small { display: block; color: var(--sub); font-size: 12px; }
 .kwtags span { white-space: nowrap; }
 .cardgrid .kwtags span { font-size: 8px; padding: 1px 3px; }
+
+.updatebar {
+  position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 95;
+  background: var(--ink); color: #fff; border-radius: 999px; padding: 6px 6px 6px 14px; font-size: 13px;
+  display: flex; align-items: center; gap: 10px; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,.2);
+}
+.updatebar .btn { padding: 5px 12px; font-size: 13px; border-radius: 999px; background: #fff; color: var(--ink); border: none; }

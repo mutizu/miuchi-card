@@ -195,6 +195,24 @@ $('#btnUnlock').onclick = async () => {
 $('#passInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnUnlock').click(); });
 boot();
 
+// ============================================================
+// 新しい版が出たら知らせる（開きっぱなしの画面は古いカードのまま動き続けるため）
+// 読み直しても、ホストは試合を保存しているし、相手は部屋番号で戻るので、試合は続きから
+// ============================================================
+
+let loadedBuild = null;
+MiuchiCrypto.getMeta().then(m => { loadedBuild = m.built; }).catch(() => { });
+async function checkUpdate() {
+    if (!loadedBuild) return;
+    try {
+        const m = await (await fetch('meta.json', { cache: 'no-store' })).json();
+        if (m.built && m.built !== loadedBuild) $('#updateBar').classList.remove('hidden');
+    } catch { }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+setInterval(checkUpdate, 60 * 1000);
+$('#btnReload').onclick = () => location.reload();
+
 socket.on('cards', p => {
     S.cards = p.cards; S.deck = p.deck; S.problems = p.problems; S.kwHelp = p.keywordHelp; S.rules = p.rules;
     if (S.sheetKind === 'cards') showCardList();
