@@ -282,3 +282,14 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .deckfoot .btn { flex: 1; padding: 10px; font-size: 14px; }
 /* 2体以上選ぶときに、選んだ人を目立たせる */
 .unit.targetable.selected, .unit.targetable.mine.selected { box-shadow: 0 0 0 3px var(--accent); }
+
+.menu.left { right: auto; left: 6px; }
+.logline { max-width: calc(100% - 150px); }
+.gravegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 12px 8px; }
+.gravegrid .card { --cw: 64px; width: 64px; }
+.gravegrid .card .nmstrip { font-size: 9px; }
+.xtag {
+  position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 3;
+  background: var(--accent); color: #fff; font-weight: 800; font-size: 13px;
+  padding: 2px 8px; border-radius: 999px; border: 2px solid #fff; white-space: nowrap;
+}

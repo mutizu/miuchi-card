@@ -519,6 +519,8 @@ function render() {
         if (P.hand.length > 5 && i === perRow) hand.appendChild(el('div', 'break'));
         if (myTurn && c.uid in v.hints.play) e.classList.add('playable');
         if (!S.cards[c.id]?.inDeck) e.classList.add('bonus');
+        // 効果に X の入ったカードは、今使ったときの X を札に出す（このカード自身も数える）
+        if (myTurn && S.cards[c.id]?.effects.some(fx => /X/.test(fx.text))) e.appendChild(el('div', 'xtag', `X=${(P.played || 0) + 1}`));
         e.onclick = () => onHandTap(c);
         hand.appendChild(e);
     });
@@ -1016,4 +1018,33 @@ $('#btnDeckSave').onclick = () => {
 };
 $('#btnDeckStarter').onclick = () => { editDeck = S.deck.slice(); renderDeckEditor(); };
 $('#btnDeckClear').onclick = () => { if (confirm('全部外す？')) { editDeck = []; renderDeckEditor(); } };
+
+// ============================================================
+// 捨て札・除外（両方の。新しい順）
+// ============================================================
+
+function showGrave() {
+    const v = S.view;
+    if (!v) return;
+    const me = v.me, op = 1 - me;
+    S.sheetKind = 'grave';
+    const sec = (title, ids) => `<h2>${esc(title)}（${ids.length}）</h2>` +
+        (ids.length ? `<div class="gravegrid">${ids.slice().reverse().map(id => `<div class="slot" data-id="${esc(id)}"></div>`).join('')}</div>` : '<p class="meta">まだ無い</p>');
+    const O = v.players[op], P = v.players[me];
+    openSheet(`
+      ${sec(`${O.name}の捨て札`, O.grave)}
+      ${O.exile && O.exile.length ? sec(`${O.name}の除外`, O.exile) : ''}
+      ${sec('あなたの捨て札', P.grave)}
+      ${P.exile && P.exile.length ? sec('あなたの除外', P.exile) : ''}
+      <button class="btn" data-a="close">閉じる</button>`, b => {
+        b.querySelectorAll('.slot').forEach(sl => {
+            const id = sl.dataset.id;
+            const face = cardFace(id, { cost: true });
+            face.onclick = () => showDetail(id, {});
+            sl.replaceWith(face);
+        });
+        b.querySelector('[data-a=close]').onclick = closeSheet;
+    });
+}
+$('#btnGrave').onclick = showGrave;
 
