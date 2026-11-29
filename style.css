@@ -36,7 +36,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- トップ・待合室 ---------- */
 .screen { height: 100dvh; }
-#top, #lobby { display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
+#lock, #top, #lobby { display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
 .topbox { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 10px; }
 h1 { font-size: 28px; margin: 0; letter-spacing: .04em; }
 h1 small { font-size: 14px; color: var(--sub); font-weight: normal; }
