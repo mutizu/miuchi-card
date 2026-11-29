@@ -67,7 +67,7 @@
                 const g = room.game ? (({ cards, rng, events, ...rest }) => rest)(room.game) : null;
                 LS.set('miuchi.host', JSON.stringify({
                     code: room.code, nextFirst: room.nextFirst, rematch: [...room.rematch], game: g,
-                    seats: room.seats.map(s => s && { name: s.name, token: s.token, gid: s.gid, bot: !!s.bot, local: !!s.local }),
+                    seats: room.seats.map(s => s && { name: s.name, token: s.token, gid: s.gid, bot: !!s.bot, local: !!s.local, deck: s.deck || null }),
                 }));
             }
             function sendRoom() {
@@ -80,12 +80,17 @@
                 if (remote()) toGuest({ t: 'state', seq: ++stateSeq, view: E.viewFor(room.game, 1), events: E.eventsFor(events, 1) });
                 save();
             }
+            // 各自が組んだデッキ。組んでいない・決まりに合わない・カードが変わって使えないときは、おまかせデッキ
+            function deckOf(seat) {
+                const d = seat && seat.deck;
+                return d && !MiuchiCards.deckProblem(d, ctx.cards, E.RULES) ? d : ctx.cards.deck;
+            }
             function startGame() {
                 room.rematch.clear();
                 const first = room.nextFirst;
                 room.nextFirst = 1 - first;
                 room.game = E.createGame({
-                    cards: ctx.cards.cards, decks: [ctx.cards.deck, ctx.cards.deck],
+                    cards: ctx.cards.cards, decks: room.seats.map(deckOf),
                     names: room.seats.map(s => s.name), first, seed: rand(2 ** 31),
                 });
                 sendRoom();
@@ -134,7 +139,7 @@
                     if (r && r.token === m.token) {            // 戻ってきた（再読み込み・つなぎ直し）
                         r.gid = m.gid; r.lastSeen = Date.now();
                     } else if (!room.seats[1] && !room.game) { // 空いている席に座る
-                        room.seats[1] = { name: m.name, token: m.token, gid: m.gid, lastSeen: Date.now() };
+                        room.seats[1] = { name: m.name, token: m.token, gid: m.gid, lastSeen: Date.now(), deck: Array.isArray(m.deck) ? m.deck.slice(0, 60) : null };
                     } else {
                         reply({ t: 'joined', ok: false, error: room.game ? 'もう試合が始まってる' : '満員だよ' });
                         return;
@@ -211,12 +216,12 @@
             };
         }
 
-        function newHost({ name, token, cpu }) {
+        function newHost({ name, token, cpu, deck }) {
             let code = '';
             for (let i = 0; i < 4; i++) code += CODE_CHARS[rand(CODE_CHARS.length)];
             return Host({
                 code, nextFirst: rand(2), rematch: [], game: null,
-                seats: [{ name, token, local: true }, cpu ? { name: 'CPU', bot: true } : null],
+                seats: [{ name, token, local: true, deck: deck || null }, cpu ? { name: 'CPU', bot: true } : null],
             });
         }
 
@@ -236,7 +241,7 @@
         // ============================================================
         // 相手（部屋番号で入った人のブラウザ）
         // ============================================================
-        function Guest(code, name, token, done) {
+        function Guest(code, name, token, deck, done) {
             const gid = newId();
             let T = null, lastPong = Date.now(), stateSeq = 0, ping = null, joined = false, gone = false;
             const waiting = {}; // 行動 id -> { cb, tries, timer }
@@ -278,7 +283,7 @@
                 const knock = () => {
                     if (joined) return;
                     if (++tries > 4) { joined = true; stop(); done({ ok: false, error: 'その部屋番号の部屋が見つからない（部屋を作った人の画面が開いているか確かめてね）' }); return; }
-                    send({ t: 'join', token, name });
+                    send({ t: 'join', token, name, deck });
                     setTimeout(knock, 2000);
                 };
                 knock();
@@ -327,7 +332,7 @@
                 switch (ev) {
                     case 'create': {
                         leaveAll();
-                        host = newHost({ name: String(data.name || 'ななし').slice(0, 12), token: data.token, cpu: !!data.cpu });
+                        host = newHost({ name: String(data.name || 'ななし').slice(0, 12), token: data.token, cpu: !!data.cpu, deck: data.deck });
                         LS.set('miuchi.role', 'host');
                         cb({ ok: true, code: host.room.code });
                         host.start();
@@ -346,7 +351,7 @@
                         }
                         leaveAll();
                         LS.set('miuchi.role', 'guest');
-                        guest = Guest(code, String(data.name || 'ななし').slice(0, 12), data.token, res => {
+                        guest = Guest(code, String(data.name || 'ななし').slice(0, 12), data.token, data.deck || null, res => {
                             if (!res.ok) guest = null;
                             cb(res);
                         });

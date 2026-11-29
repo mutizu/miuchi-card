@@ -18,6 +18,8 @@
 
 const RULES = {
     territory: 4,               // シールドの枚数（両者同じ）
+    deckSize: 20,               // デッキの枚数（各自で組むとき）
+    maxCopies: 2,               // 同じカードは何枚まで
     openingHand: 4,
     secondHandBonus: 0,      // 後攻の初期手札の上乗せ
     firstPlayerDraws: false, // 先攻1ターン目にドローするか

@@ -219,7 +219,8 @@ function buildCards(csvText, hasImage = () => true) {
             effectText: get(r, '効果'),
             quote: get(r, 'ひとこと'),
             image: get(r, '画像') || null,
-            inDeck: get(r, 'デッキ') === '' ? true : num(get(r, 'デッキ')) > 0,
+            inDeck: get(r, 'デッキ') === '' ? true : num(get(r, 'デッキ')) > 0,   // デッキに入れられるカード（0 は効果で出てくるだけ）
+            starter: col('おまかせ') >= 0 ? num(get(r, 'おまかせ')) : null,      // おまかせデッキに入れる枚数
             line,
         };
         if (type === '人' && def.hp <= 0) errors.push('人の体力は1以上');
@@ -270,8 +271,25 @@ function buildCards(csvText, hasImage = () => true) {
 
     // 致命的なエラー（読めない効果を含む）のカードはデッキに入れない。写真が無いだけなら入れる
     const fatal = new Set(problems.filter(p => p.errors.some(e => !e.startsWith('写真'))).map(p => p.id));
-    const deck = Object.values(cards).filter(c => c.inDeck && !fatal.has(c.id)).map(c => c.id);
-    return { cards, deck, problems };
+    // 使えるカード（デッキを組むときの候補）と、おまかせデッキ（デッキを組んでいない人と CPU が使う）
+    const pool = Object.values(cards).filter(c => c.inDeck && !fatal.has(c.id)).map(c => c.id);
+    const hasStarter = pool.some(id => cards[id].starter != null);
+    const deck = [];
+    for (const id of pool) for (let i = 0; i < (hasStarter ? (cards[id].starter || 0) : 1); i++) deck.push(id);
+    return { cards, deck, pool, problems };
+}
+
+/** 各自が組んだデッキの点検。問題なければ null、あれば理由 */
+function deckProblem(ids, built, rules) {
+    if (!Array.isArray(ids)) return 'デッキが無い';
+    if (ids.length !== rules.deckSize) return `${rules.deckSize}枚ちょうどにしてね（今 ${ids.length}枚）`;
+    const count = {};
+    for (const id of ids) {
+        if (!built.pool.includes(id)) return '使えないカードが入っている';
+        count[id] = (count[id] || 0) + 1;
+        if (count[id] > rules.maxCopies) return `同じカードは${rules.maxCopies}枚まで`;
+    }
+    return null;
 }
 
 /** 画面に送る形（効果の内部表現は送らない） */
@@ -289,6 +307,6 @@ function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(
     return out;
 }
 
-const API = { loadCards, buildCards, cardsForClient, parseCSV, parseEffects, KEYWORDS, KEYWORD_HELP };
+const API = { loadCards, buildCards, deckProblem, cardsForClient, parseCSV, parseEffects, KEYWORDS, KEYWORD_HELP };
 if (IS_NODE) module.exports = API; else window.MiuchiCards = API;
 })();

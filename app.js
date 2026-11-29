@@ -53,7 +53,7 @@ function nameOfUid(uid) { return cardName(S.uidCard[uid]); }
 // ============================================================
 
 function show(id) {
-    for (const s of ['lock', 'top', 'lobby', 'game']) $('#' + s).classList.toggle('hidden', s !== id);
+    for (const s of ['lock', 'top', 'deck', 'lobby', 'game']) $('#' + s).classList.toggle('hidden', s !== id);
 }
 
 function toast(msg, ms = 1800) {
@@ -96,17 +96,17 @@ function needName() {
 
 $('#btnCpu').onclick = () => {
     const name = needName(); if (!name) return;
-    socket.emit('create', { name, token, cpu: true }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
+    socket.emit('create', { name, token, cpu: true, deck: usableDeck() }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
 };
 $('#btnCreate').onclick = () => {
     const name = needName(); if (!name) return;
-    socket.emit('create', { name, token }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
+    socket.emit('create', { name, token, deck: usableDeck() }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
 };
 $('#btnJoin').onclick = () => {
     const name = needName(); if (!name) return;
     const code = $('#codeInput').value.trim().toUpperCase();
     if (!code) { $('#topError').textContent = '部屋番号を入れてね'; return; }
-    socket.emit('join', { code, name, token }, res => {
+    socket.emit('join', { code, name, token, deck: usableDeck() }, res => {
         if (!res.ok) { $('#topError').textContent = res.error; return; }
         LS.set('miuchi.room', res.code);
     });
@@ -143,7 +143,7 @@ socket.on('connect', () => {
     const code = LS.get('miuchi.room');
     show('top');
     if (code) {
-        socket.emit('join', { code, name: LS.get('miuchi.name', ''), token }, res => {
+        socket.emit('join', { code, name: LS.get('miuchi.name', ''), token, deck: usableDeck() }, res => {
             if (!res.ok) { LS.del('miuchi.room'); if (!S.view) show('top'); }
         });
     }
@@ -163,7 +163,7 @@ async function unlockWith(k) {
         cards: built,
         payload: {
             cards: MiuchiCards.cardsForClient(built.cards, name => data.photos[name]),
-            deck: built.deck, problems: built.problems,
+            deck: built.deck, pool: built.pool, problems: built.problems,
             keywordHelp: MiuchiCards.KEYWORD_HELP, rules: MiuchiEngine.RULES,
         },
     });
@@ -214,7 +214,7 @@ setInterval(checkUpdate, 60 * 1000);
 $('#btnReload').onclick = () => location.reload();
 
 socket.on('cards', p => {
-    S.cards = p.cards; S.deck = p.deck; S.problems = p.problems; S.kwHelp = p.keywordHelp; S.rules = p.rules;
+    S.cards = p.cards; S.deck = p.deck; S.pool = p.pool || p.deck; S.problems = p.problems; S.kwHelp = p.keywordHelp; S.rules = p.rules;
     if (S.sheetKind === 'cards') showCardList();
 });
 
@@ -904,3 +904,99 @@ function showRules() {
       </div>
       <button class="btn" data-a="close">閉じる</button>`, b => { b.querySelector('[data-a=close]').onclick = closeSheet; });
 }
+
+// ============================================================
+// デッキを組む（このスマホに保存する。20枚・同じカードは2枚まで。そろっていなければおまかせで遊ぶ）
+// ============================================================
+
+function savedDeck() {
+    try { const d = JSON.parse(LS.get('miuchi.deck') || 'null'); return Array.isArray(d) ? d : null; } catch { return null; }
+}
+function deckProblemHere(ids) {
+    const R = S.rules;
+    if (!ids || ids.length !== R.deckSize) return `${R.deckSize}枚ちょうどにしてね`;
+    const count = {};
+    for (const id of ids) {
+        if (!S.pool.includes(id)) return '今は使えないカードが入っている';
+        count[id] = (count[id] || 0) + 1;
+        if (count[id] > R.maxCopies) return `同じカードは${R.maxCopies}枚まで`;
+    }
+    return null;
+}
+/** 対戦に持っていくデッキ。組んでいない・そろっていなければ null（＝おまかせ） */
+function usableDeck() {
+    const d = savedDeck();
+    return d && !deckProblemHere(d) ? d : null;
+}
+function renderDeckStatus() {
+    const d = savedDeck();
+    const el = $('#deckStatus');
+    if (!el || !S.rules.deckSize) return;
+    if (!d) el.textContent = '使うデッキ：おまかせ';
+    else if (deckProblemHere(d)) el.textContent = `使うデッキ：おまかせ（自分のデッキは ${d.length}/${S.rules.deckSize}枚で未完成）`;
+    else el.textContent = '使うデッキ：自分のデッキ';
+}
+socket.on('cards', () => renderDeckStatus());
+
+let editDeck = [];
+function openDeckEditor() {
+    editDeck = (savedDeck() || S.deck).filter(id => S.pool.includes(id));
+    show('deck');
+    renderDeckEditor();
+}
+function renderDeckEditor() {
+    const R = S.rules;
+    const count = {};
+    for (const id of editDeck) count[id] = (count[id] || 0) + 1;
+    $('#deckCount').textContent = editDeck.length;
+    $('#deckSize').textContent = '/' + R.deckSize;
+    const problem = deckProblemHere(editDeck);
+    $('#deckMsg').textContent = problem ? problem : 'このデッキで遊べる';
+    $('#deckMsg').classList.toggle('ok', !problem);
+
+    // コストの山（1〜6以上）。人と術を色分け
+    const bins = [1, 2, 3, 4, 5, 6].map(c => ({ c, p: 0, s: 0 }));
+    for (const id of editDeck) {
+        const card = S.cards[id];
+        const b = bins[Math.min(Math.max(card.cost, 1), 6) - 1];
+        if (card.type === '人') b.p++; else b.s++;
+    }
+    const max = Math.max(4, ...bins.map(b => b.p + b.s));
+    $('#deckCurve').innerHTML = bins.map(b => `
+      <div class="bin"><div class="bars"><i class="s" style="height:${b.s / max * 100}%"></i><i class="p" style="height:${b.p / max * 100}%"></i></div>
+      <span>${b.c === 6 ? '6+' : b.c}</span></div>`).join('') +
+      `<div class="legend"><i class="p"></i>人 ${editDeck.filter(id => S.cards[id].type === '人').length}　<i class="s"></i>術 ${editDeck.filter(id => S.cards[id].type === '術').length}</div>`;
+
+    // カード（コスト順）
+    const grid = $('#deckGrid');
+    grid.innerHTML = '';
+    const ids = S.pool.slice().sort((a, b) => S.cards[a].cost - S.cards[b].cost || (S.cards[a].type > S.cards[b].type ? 1 : -1));
+    for (const id of ids) {
+        const n = count[id] || 0;
+        const cell = el('div', 'dcell' + (n ? ' in' : ''));
+        const face = cardFace(id, { cost: true });
+        face.onclick = () => showDetail(id, {});
+        const ctl = el('div', 'dctl');
+        const minus = el('button', 'btn', '−'); minus.disabled = !n;
+        const plus = el('button', 'btn', '+'); plus.disabled = n >= R.maxCopies || editDeck.length >= R.deckSize;
+        minus.onclick = () => { editDeck.splice(editDeck.lastIndexOf(id), 1); renderDeckEditor(); };
+        plus.onclick = () => { editDeck.push(id); renderDeckEditor(); };
+        ctl.append(minus, el('b', '', n), plus);
+        cell.append(face, ctl);
+        grid.appendChild(cell);
+    }
+}
+$('#btnDeck').onclick = openDeckEditor;
+$('#btnDeckBack').onclick = () => {
+    const saved = JSON.stringify(savedDeck() || S.deck);
+    if (JSON.stringify(editDeck) !== saved && !confirm('保存しないで戻る？')) return;
+    show('top'); renderDeckStatus();
+};
+$('#btnDeckSave').onclick = () => {
+    LS.set('miuchi.deck', JSON.stringify(editDeck));
+    toast(deckProblemHere(editDeck) ? '保存した（まだそろっていないので、対戦はおまかせデッキ）' : '保存した。次の対戦からこのデッキを使う', 2600);
+    show('top'); renderDeckStatus();
+};
+$('#btnDeckStarter').onclick = () => { editDeck = S.deck.slice(); renderDeckEditor(); };
+$('#btnDeckClear').onclick = () => { if (confirm('全部外す？')) { editDeck = []; renderDeckEditor(); } };
+
