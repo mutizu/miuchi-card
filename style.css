@@ -297,6 +297,24 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .deckrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
 .deckrow .sub { text-align: left; font-size: 13px; }
 .deckrow .btn { flex: none; padding: 9px 12px; font-size: 14px; }
+.deckrow select { flex: 1; min-width: 0; }
+.deckstatus { font-size: 12px; color: var(--warn); margin-top: 2px; }
+.deckstatus:empty { display: none; }
+select { font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
+.deckpick { display: flex; gap: 6px; padding: 8px 14px 0; }
+.deckpick select { flex: 1; min-width: 0; }
+.deckpick .btn { flex: none; padding: 7px 10px; font-size: 13px; }
+/* カードの絞り込み */
+.dfilter { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 4px; }
+.dfilter .frow { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.dfilter .chip { border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); border-radius: 14px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+.dfilter .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.dfilter .fsep { width: 6px; }
+.dfilter select { padding: 5px 8px; font-size: 13px; max-width: 46%; }
+.dfilter input[type=search] { flex: 1; min-width: 120px; padding: 6px 9px; font-size: 14px; }
+.dfilter .fonly { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--sub); white-space: nowrap; }
+.dfilter .fonly input { width: auto; }
+.deckgrid .fnone { grid-column: 1 / -1; padding: 20px 0; }
 #deck { display: flex; flex-direction: column; max-width: 520px; margin: 0 auto; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 .deckhead { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .deckhead .btn { padding: 8px 14px; font-size: 14px; }

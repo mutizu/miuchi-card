@@ -836,7 +836,10 @@ function modeHints(s, me, card, free) {
     const d = def(s, card.id);
     return d.modes.map((m, i) => {
         const targets = validTargets(s, me, card.id, card.uid, i);
-        const ok = !playProblem(s, me, card, targets && targets.length ? targets[0] : null, free, i);
+        // 2体以上選ぶ選び方は、候補から必要な数だけ渡して確かめる（1体だけ渡すと「2体選んで」で弾かれていた）
+        const sel = targetSel(d, i), n = (sel && sel.n) || 1;
+        const sample = targets && targets.length ? (n > 1 ? targets.slice(0, n) : targets[0]) : null;
+        const ok = !playProblem(s, me, card, sample, free, i);
         return { targets, ok };
     });
 }

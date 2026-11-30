@@ -101,7 +101,7 @@ function needName() {
 
 $('#btnCpu').onclick = () => {
     const name = needName(); if (!name) return;
-    socket.emit('create', { name, token, cpu: true, deck: usableDeck() }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
+    socket.emit('create', { name, token, cpu: true, deck: usableDeck(), cpuDeck: cpuDeckChoice() }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
 };
 $('#btnCreate').onclick = () => {
     const name = needName(); if (!name) return;
@@ -1047,8 +1047,8 @@ function showRules() {
       <div class="rules">
         <h3>準備</h3>
         <ul>
-          <li>デッキは${size}枚。同じカードは${copies}枚まで。最初の画面の「デッキを組む」で自分で組める（そのスマホに保存）。組んでいないときは「おまかせデッキ」で遊ぶ</li>
-          <li>CPU は試合ごとに、テーマのちがうデッキを組んでくる（速攻・守り・トリガー・タイプ など。名前の横に出る）</li>
+          <li>デッキは${size}枚。同じカードは${copies}枚まで。最初の画面の「デッキを組む」で自分で組める（そのスマホに10個まで保存。名前・種類・コスト・キーワードで絞り込める）。対戦では「使うデッキ」で選んだものを使う（そろっていなければおまかせ）</li>
+          <li>CPU のデッキは「CPUのデッキ」で選べる。いろいろ＝試合ごとにテーマのちがうデッキ（速攻・守り・トリガー・タイプ など）、または自分が組んだデッキ。名前の横に出る</li>
           <li>山札から${R.territory}枚を裏向きで「シールド」にし、${R.openingHand}枚が手札</li>
           <li>${R.firstTerritory != null && R.firstTerritory !== R.territory ? `先攻はシールド${R.firstTerritory}枚で、` : '先攻は'}最初のターンにカードを引かない。後攻は「おまけ」（0コストでマナ+1）を1枚もらう</li>
         </ul>
@@ -1103,9 +1103,27 @@ function showRules() {
 // デッキを組む（このスマホに保存する。20枚・同じカードは2枚まで。そろっていなければおまかせで遊ぶ）
 // ============================================================
 
-function savedDeck() {
-    try { const d = JSON.parse(LS.get('miuchi.deck') || 'null'); return Array.isArray(d) ? d : null; } catch { return null; }
+// デッキはいくつも保存できる（miuchi.decks）。対戦では「使うデッキ」（miuchi.deckUse）で選んだものを使う
+const MAX_DECKS = 10;
+function loadDecks() {
+    let list = null;
+    try { list = JSON.parse(LS.get('miuchi.decks') || 'null'); } catch { }
+    if (!Array.isArray(list)) {
+        // 前の「1つだけ保存」から引っ越す
+        list = [];
+        let old = null;
+        try { old = JSON.parse(LS.get('miuchi.deck') || 'null'); } catch { }
+        if (Array.isArray(old) && old.length) {
+            list.push({ id: newDeckId(), name: 'デッキ1', cards: old });
+            LS.set('miuchi.deckUse', list[0].id);
+        }
+        saveDecks(list);
+    }
+    return list.filter(d => d && d.id && Array.isArray(d.cards));
 }
+function saveDecks(list) { LS.set('miuchi.decks', JSON.stringify(list)); }
+function newDeckId() { return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function deckUseId() { return LS.get('miuchi.deckUse', 'starter'); }
 function deckProblemHere(ids) {
     const R = S.rules;
     if (!ids || ids.length !== R.deckSize) return `${R.deckSize}枚ちょうどにしてね`;
@@ -1117,31 +1135,78 @@ function deckProblemHere(ids) {
     }
     return null;
 }
-/** 対戦に持っていくデッキ。組んでいない・そろっていなければ null（＝おまかせ） */
+/** 対戦に持っていくデッキ。おまかせを選んでいる・そろっていなければ null（＝おまかせ） */
 function usableDeck() {
-    const d = savedDeck();
-    return d && !deckProblemHere(d) ? d : null;
+    const d = loadDecks().find(x => x.id === deckUseId());
+    return d && !deckProblemHere(d.cards) ? d.cards : null;
 }
+/** 最初の画面の「使うデッキ」 */
 function renderDeckStatus() {
-    const d = savedDeck();
-    const el = $('#deckStatus');
-    if (!el || !S.rules.deckSize) return;
-    if (!d) el.textContent = '使うデッキ：おまかせ';
-    else if (deckProblemHere(d)) el.textContent = `使うデッキ：おまかせ（自分のデッキは ${d.length}/${S.rules.deckSize}枚で未完成）`;
-    else el.textContent = '使うデッキ：自分のデッキ';
+    const sel = $('#deckUse');
+    if (!sel || !S.rules.deckSize) return;
+    const list = loadDecks();
+    sel.innerHTML = '<option value="starter">おまかせ</option>' + list.map(d =>
+        `<option value="${esc(d.id)}">${esc(d.name)}${deckProblemHere(d.cards) ? `（未完成 ${d.cards.length}/${S.rules.deckSize}）` : ''}</option>`).join('');
+    sel.value = list.some(d => d.id === deckUseId()) ? deckUseId() : 'starter';
+    const d = list.find(x => x.id === sel.value);
+    $('#deckStatus').textContent = d && deckProblemHere(d.cards) ? 'このデッキはまだそろっていないので、対戦はおまかせデッキになる' : '';
+    renderCpuDeck();
 }
+$('#deckUse').onchange = e => { LS.set('miuchi.deckUse', e.target.value); renderDeckStatus(); };
+
+/** CPU に使わせるデッキ。null＝いろいろ（毎回テーマを選んで組む）、{ deck, name }＝決まったデッキ */
+function cpuDeckChoice() {
+    const v = LS.get('miuchi.cpuDeck', 'theme');
+    if (v === 'starter') return { deck: S.deck.slice(), name: 'おまかせ' };
+    const d = loadDecks().find(x => x.id === v);
+    return d && !deckProblemHere(d.cards) ? { deck: d.cards.slice(), name: d.name } : null;
+}
+function renderCpuDeck() {
+    const sel = $('#cpuDeck');
+    if (!sel || !S.rules.deckSize) return;
+    const list = loadDecks().filter(d => !deckProblemHere(d.cards)); // そろっているデッキだけ
+    sel.innerHTML = '<option value="theme">いろいろ（毎回ちがうテーマ）</option><option value="starter">おまかせ</option>'
+        + list.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
+    const v = LS.get('miuchi.cpuDeck', 'theme');
+    sel.value = v === 'theme' || v === 'starter' || list.some(d => d.id === v) ? v : 'theme';
+}
+$('#cpuDeck').onchange = e => LS.set('miuchi.cpuDeck', e.target.value);
 socket.on('cards', () => renderDeckStatus());
 
-let editDeck = [];
+// 組んでいるデッキ（保存するまでは、保存してあるものは変わらない）
+let editId = null, editName = '', editDeck = [], editSaved = '[]';
+// カードの絞り込み（デッキを組む画面を開いているあいだ覚えておく）
+const filt = { type: 'all', cost: 'all', kw: '', q: '', only: false };
+
+function newDeck(list) {
+    let k = list.length + 1;
+    while (list.some(d => d.name === 'デッキ' + k)) k++;
+    return { id: newDeckId(), name: 'デッキ' + k, cards: [] };
+}
+function startEdit(d) {
+    editId = d.id; editName = d.name;
+    editDeck = d.cards.filter(id => S.pool.includes(id));
+    editSaved = JSON.stringify(editDeck);
+}
+const editDirty = () => JSON.stringify(editDeck) !== editSaved;
 function openDeckEditor() {
-    editDeck = (savedDeck() || S.deck).filter(id => S.pool.includes(id));
+    const list = loadDecks();
+    startEdit(list.find(d => d.id === deckUseId()) || list[0] || newDeck(list));
     show('deck');
     renderDeckEditor();
 }
+function renderDeckPick() {
+    const list = loadDecks();
+    const known = list.some(d => d.id === editId);
+    $('#deckPick').innerHTML = list.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')
+        + (known ? '' : `<option value="${esc(editId)}">${esc(editName)}（まだ保存していない）</option>`)
+        + (list.length < MAX_DECKS ? '<option value="+">＋ 新しいデッキ</option>' : '');
+    $('#deckPick').value = editId;
+    $('#btnDeckDelete').disabled = !known;
+}
 function renderDeckEditor() {
     const R = S.rules;
-    const count = {};
-    for (const id of editDeck) count[id] = (count[id] || 0) + 1;
+    renderDeckPick();
     $('#deckCount').textContent = editDeck.length;
     $('#deckSize').textContent = '/' + R.deckSize;
     const problem = deckProblemHere(editDeck);
@@ -1160,11 +1225,61 @@ function renderDeckEditor() {
       <div class="bin"><div class="bars"><i class="s" style="height:${b.s / max * 100}%"></i><i class="p" style="height:${b.p / max * 100}%"></i></div>
       <span>${b.c === 6 ? '6+' : b.c}</span></div>`).join('') +
       `<div class="legend"><i class="p"></i>人 ${editDeck.filter(id => S.cards[id].type === '人').length}　<i class="s"></i>術 ${editDeck.filter(id => S.cards[id].type === '術').length}</div>`;
+    renderDeckFilter();
+    renderDeckGrid();
+}
 
+/** 絞り込みの欄（文字を打っている最中に作り直さないよう、最初の1回だけ作る） */
+function renderDeckFilter() {
+    const box = $('#deckFilter');
+    if (!box.dataset.built) {
+        box.dataset.built = '1';
+        const tribes = [...new Set(S.pool.flatMap(id => S.cards[id].tribes || []))];
+        const kwOpts = [...Object.keys(S.kwHelp), 'ラストワード', '登場時', 'リリース', ...tribes.map(t => 'タイプ:' + t)];
+        const chip = (k, v, label) => `<button class="chip" data-k="${k}" data-v="${v}">${label}</button>`;
+        box.innerHTML = `
+          <div class="frow">${chip('type', 'all', 'すべて')}${chip('type', '人', '人')}${chip('type', '術', '術')}<span class="fsep"></span>
+            ${['all', '1', '2', '3', '4', '5', '6'].map(c => chip('cost', c, c === 'all' ? '全コスト' : c === '6' ? '6+' : c)).join('')}</div>
+          <div class="frow">
+            <select id="fKw"><option value="">キーワード・タイプ</option>${kwOpts.map(k => `<option value="${esc(k)}">${esc(k.replace('タイプ:', 'タイプ '))}</option>`).join('')}</select>
+            <input id="fQ" type="search" placeholder="名前・効果でさがす" autocomplete="off">
+            <label class="fonly"><input type="checkbox" id="fOnly">入れたものだけ</label>
+          </div>`;
+        box.querySelectorAll('.chip').forEach(b => b.onclick = () => { filt[b.dataset.k] = b.dataset.v; renderDeckFilter(); renderDeckGrid(); });
+        $('#fKw').onchange = e => { filt.kw = e.target.value; renderDeckGrid(); };
+        $('#fQ').oninput = e => { filt.q = e.target.value; renderDeckGrid(); };
+        $('#fOnly').onchange = e => { filt.only = e.target.checked; renderDeckGrid(); };
+    }
+    box.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', filt[b.dataset.k] === b.dataset.v));
+    $('#fKw').value = filt.kw; $('#fOnly').checked = filt.only;
+    if ($('#fQ').value !== filt.q) $('#fQ').value = filt.q;
+}
+function passFilter(id, n) {
+    const c = S.cards[id];
+    if (filt.type !== 'all' && c.type !== filt.type) return false;
+    if (filt.cost !== 'all') {
+        const k = +filt.cost;
+        if (k === 6 ? c.cost < 6 : k === 1 ? c.cost > 1 : c.cost !== k) return false;
+    }
+    if (filt.kw) {
+        if (filt.kw.startsWith('タイプ:')) { if (!(c.tribes || []).includes(filt.kw.slice(4))) return false; }
+        else if (!c.keywords.includes(filt.kw) && !c.effects.some(e => e.text.includes(filt.kw))) return false;
+    }
+    const q = filt.q.trim();
+    if (q && !c.name.includes(q) && !c.effects.some(e => e.text.includes(q))) return false;
+    if (filt.only && !n) return false;
+    return true;
+}
+function renderDeckGrid() {
+    const R = S.rules;
+    const count = {};
+    for (const id of editDeck) count[id] = (count[id] || 0) + 1;
     // カード（コスト順）
     const grid = $('#deckGrid');
     grid.innerHTML = '';
-    const ids = S.pool.slice().sort((a, b) => S.cards[a].cost - S.cards[b].cost || (S.cards[a].type > S.cards[b].type ? 1 : -1));
+    const ids = S.pool.slice().sort((a, b) => S.cards[a].cost - S.cards[b].cost || (S.cards[a].type > S.cards[b].type ? 1 : -1))
+        .filter(id => passFilter(id, count[id] || 0));
+    if (!ids.length) grid.appendChild(el('p', 'sub fnone', '当てはまるカードが無い'));
     for (const id of ids) {
         const n = count[id] || 0;
         const cell = el('div', 'dcell' + (n ? ' in' : ''));
@@ -1181,14 +1296,41 @@ function renderDeckEditor() {
     }
 }
 $('#btnDeck').onclick = openDeckEditor;
+$('#deckPick').onchange = e => {
+    const v = e.target.value;
+    if (editDirty() && !confirm('保存しないで切りかえる？')) { e.target.value = editId; return; }
+    const list = loadDecks();
+    startEdit(v === '+' ? newDeck(list) : list.find(d => d.id === v));
+    renderDeckEditor();
+};
+$('#btnDeckRename').onclick = () => {
+    const n = prompt('デッキの名前', editName);
+    if (!n || !n.trim()) return;
+    editName = n.trim().slice(0, 16);
+    const list = loadDecks(), d = list.find(x => x.id === editId);
+    if (d) { d.name = editName; saveDecks(list); }
+    renderDeckEditor();
+};
+$('#btnDeckDelete').onclick = () => {
+    if (!confirm(`「${editName}」を消す？`)) return;
+    const rest = loadDecks().filter(d => d.id !== editId);
+    saveDecks(rest);
+    if (deckUseId() === editId) LS.set('miuchi.deckUse', rest[0] ? rest[0].id : 'starter');
+    startEdit(rest[0] || newDeck(rest));
+    renderDeckEditor();
+    toast('消した');
+};
 $('#btnDeckBack').onclick = () => {
-    const saved = JSON.stringify(savedDeck() || S.deck);
-    if (JSON.stringify(editDeck) !== saved && !confirm('保存しないで戻る？')) return;
+    if (editDirty() && !confirm('保存しないで戻る？')) return;
     show('top'); renderDeckStatus();
 };
 $('#btnDeckSave').onclick = () => {
-    LS.set('miuchi.deck', JSON.stringify(editDeck));
-    toast(deckProblemHere(editDeck) ? '保存した（まだそろっていないので、対戦はおまかせデッキ）' : '保存した。次の対戦からこのデッキを使う', 2600);
+    const list = loadDecks(), d = list.find(x => x.id === editId);
+    if (d) { d.cards = editDeck.slice(); d.name = editName; }
+    else list.push({ id: editId, name: editName, cards: editDeck.slice() });
+    saveDecks(list);
+    LS.set('miuchi.deckUse', editId); // 保存したデッキを次の対戦で使う
+    toast(deckProblemHere(editDeck) ? `「${editName}」を保存した（まだそろっていないので、対戦はおまかせデッキ）` : `「${editName}」を保存した。次の対戦からこのデッキを使う`, 2600);
     show('top'); renderDeckStatus();
 };
 $('#btnDeckStarter').onclick = () => { editDeck = S.deck.slice(); renderDeckEditor(); };

@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f4f2ee">
 <link rel="icon" href="data:,">
 <title>身内カード（仮）</title>
-<link rel="stylesheet" href="style.css?v=3796933a23">
+<link rel="stylesheet" href="style.css?v=9fbb8e5a05">
 </head>
 <body>
 
@@ -41,8 +41,14 @@
     <p id="topError" class="error"></p>
 
     <div class="deckrow">
-      <span id="deckStatus" class="sub">使うデッキ：おまかせ</span>
+      <label class="sub" for="deckUse">使うデッキ</label>
+      <select id="deckUse"><option value="starter">おまかせ</option></select>
       <button id="btnDeck" class="btn">デッキを組む</button>
+    </div>
+    <p id="deckStatus" class="sub deckstatus"></p>
+    <div class="deckrow">
+      <label class="sub" for="cpuDeck">CPUのデッキ</label>
+      <select id="cpuDeck"><option value="theme">いろいろ（毎回ちがうテーマ）</option></select>
     </div>
 
     <div class="linkrow">
@@ -59,8 +65,14 @@
     <div class="deckcount"><b id="deckCount">0</b><span id="deckSize">/20</span></div>
     <button id="btnDeckSave" class="btn primary">保存</button>
   </header>
+  <div class="deckpick">
+    <select id="deckPick"></select>
+    <button id="btnDeckRename" class="btn ghost">名前</button>
+    <button id="btnDeckDelete" class="btn ghost">消す</button>
+  </div>
   <div id="deckCurve" class="curve"></div>
   <p id="deckMsg" class="deckmsg"></p>
+  <div id="deckFilter" class="dfilter"></div>
   <section id="deckGrid" class="deckgrid"></section>
   <footer class="deckfoot">
     <button id="btnDeckStarter" class="btn">おまかせから始める</button>
@@ -119,11 +131,11 @@
 
 <script src="lib/mqtt.min.js?v=b088a7f904"></script>
 <script src="cards.js?v=242c910206"></script>
-<script src="engine.js?v=cebb2f80c7"></script>
+<script src="engine.js?v=a6731d592c"></script>
 <script src="bot.js?v=e36b0777c9"></script>
 <script src="crypto.js?v=b2a9eed89c"></script>
 <script src="net.js?v=a2f137e59a"></script>
-<script src="link.js?v=d4dc8b6b36"></script>
-<script src="app.js?v=45e01b3cdb"></script>
+<script src="link.js?v=282d48e756"></script>
+<script src="app.js?v=0c508d7a97"></script>
 </body>
 </html>
