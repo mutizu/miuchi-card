@@ -655,8 +655,26 @@ function applyInner(s, pi, action) {
 // 画面向けの見え方（相手の手札・シールド・山札は隠す）
 // ------------------------------------------------------------
 
-function unitView(u) {
-    return { uid: u.uid, id: u.id, atk: u.atk, hp: u.hp, dmg: u.dmg, kw: u.kw.slice(), sick: u.sick, attacks: u.attacks, token: u.token, stun: u.stunTill != null };
+/**
+ * その人が攻撃できるか。持ち主のターンなら今、そうでなければ「持ち主の次のターンの始め」に。
+ * 'face' = 相手に直接攻撃できる / 'unit' = 相手の人にだけ攻撃できる / 'none' = 攻撃できない
+ */
+function attackPotential(s, u) {
+    if (s.winner !== null) return 'none';
+    let v = u;
+    if (s.active !== u.owner) {
+        const owner = s.players[u.owner];
+        // 攻撃不能が持ち主の次のターンまで続くなら、そのターンは殴れない
+        if (u.stunTill != null && owner.turns + 1 <= u.stunTill) return 'none';
+        v = { ...u, sick: false, attacks: 0, stunTill: null };
+    }
+    const t = attackTargets(s, v);
+    if (!t.length) return 'none';
+    return t.includes('face') ? 'face' : 'unit';
+}
+
+function unitView(u, s) {
+    return { uid: u.uid, id: u.id, atk: u.atk, hp: u.hp, dmg: u.dmg, kw: u.kw.slice(), sick: u.sick, attacks: u.attacks, token: u.token, stun: u.stunTill != null, can: attackPotential(s, u) };
 }
 
 function viewFor(s, me) {
@@ -670,7 +688,7 @@ function viewFor(s, me) {
             grave: p.grave.slice(),
             exile: (p.exile || []).slice(),
             hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id })) : p.hand.length,
-            field: p.field.map(unitView),
+            field: p.field.map(u => unitView(u, s)),
             mana: p.mana, maxMana: p.maxMana, played: p.played || 0,
         })),
         pending: null,

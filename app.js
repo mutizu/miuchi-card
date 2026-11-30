@@ -23,6 +23,7 @@ const S = {
     queue: [], pumping: false,
     log: [], uidCard: {},
     resultHidden: false,
+    oppLines: [], pendingSummary: null, curSide: null,
 };
 
 // サーバーは無い。部屋の進行は link.js（ホストのブラウザ）がやる。合言葉で鍵が開くまでは何も始めない
@@ -242,13 +243,21 @@ async function pump() {
         while (S.queue.length) {
             const msg = S.queue.shift();
             const fresh = !S.view || msg.events.some(e => e.t === 'start');
-            if (fresh) { S.log = []; S.resultHidden = false; closeSheet(); }
+            if (fresh) { S.log = []; S.resultHidden = false; S.oppLines = []; S.pendingSummary = null; S.curSide = null; closeSheet(); }
             // たまっているとき（つなぎ直し直後など）は演出を飛ばす
             const animate = !fresh && S.queue.length < 3 && !document.hidden;
-            for (const e of msg.events) noteEvent(e, msg.view);
-            if (animate) await playEvents(msg.events, msg.view);
+            const lines = msg.events.map(e => noteEvent(e, msg.view));
+            if (animate) await playEvents(msg.events, msg.view, lines);
+            $('#logLine').classList.remove('now');
             S.view = msg.view;
             render();
+            // 自分のターンが来たら、相手がそのターンにしたことをまとめて見せる
+            const v = S.view;
+            if (S.pendingSummary && (v.winner !== null || fresh)) S.pendingSummary = null;
+            if (S.pendingSummary && !S.sheetKind && !S.sel && !(v.pending && v.pending.type === 'tobidasu')) {
+                showTurnSummary(S.pendingSummary, v.players[1 - v.me].name);
+                S.pendingSummary = null;
+            }
             if (fresh && msg.events.some(e => e.t === 'start')) {
                 const me = msg.view.me;
                 await banner(msg.view.first === me ? 'あなたが先攻' : 'あなたは後攻（おまけ付き）', 'mine', 1100);
@@ -281,32 +290,55 @@ function noteEvent(e, view) {
         case 'turn': line = { turn: true, text: `${W(e.side)}のターン` }; break;
         case 'play': {
             const c = S.cards[e.id];
-            line = `${W(e.side)}が「${cardName(e.id)}」を${c && c.type === '術' ? '使った' : '出した'}${e.free ? '（タダ）' : ''}`;
+            line = `${W(e.side)}が${R(e.id)}を${c && c.type === '術' ? '使った' : '出した'}${e.free ? '（タダ）' : ''}`;
             break;
         }
-        case 'tobidasu': line = e.source === 'castTop' ? null : `トリガー！ ${W(e.side)}の「${cardName(e.id)}」`; break;
-        case 'reveal': line = `${W(e.side)}の山札から「${cardName(e.id)}」`; break;
+        case 'tobidasu': line = e.source === 'castTop' ? null : `トリガー！ ${W(e.side)}の${R(e.id)}`; break;
+        case 'reveal': line = `${W(e.side)}の山札から${R(e.id)}`; break;
         case 'extraturn': line = { turn: true, text: `${W(e.side)}の追加ターン` }; break;
-        case 'exile': line = `${W(e.side)}の手札から「${cardName(e.id)}」が除外された`; break;
-        case 'addHand': line = `${W(e.side)}の手札に「${cardName(e.id)}」が加わった`; break;
+        case 'exile': line = `${W(e.side)}の手札から${R(e.id)}が除外された`; break;
+        case 'addHand': line = `${W(e.side)}の手札に${R(e.id)}が加わった`; break;
         case 'toShield': line = `${W(e.side)}が手札を1枚シールドに置いた（シールド${e.count}枚）`; break;
-        case 'summon': line = e.release ? `${W(e.side)}の捨て札から「${cardName(e.unit.id)}」が出た` : null; break;
+        case 'summon': line = e.release ? `${W(e.side)}の捨て札から${R(e.unit.id)}が出た` : null; break;
         case 'attack': line = e.target === 'face'
-            ? `「${nameOfUid(e.uid)}」が${W(1 - e.side)}に直接攻撃`
-            : `「${nameOfUid(e.uid)}」→「${nameOfUid(e.target)}」`; break;
-        case 'destroy': line = `「${nameOfUid(e.uid)}」が倒れた`; break;
-        case 'bounce': line = `「${nameOfUid(e.uid)}」が手札に戻った`; break;
-        case 'territory': line = `${W(e.side)}のシールドが1枚手札に（残り${e.left}）${e.id ? `：「${cardName(e.id)}」` : ''}`; break;
-        case 'burn': line = `${W(e.side)}の手札がいっぱいで「${cardName(e.id)}」を捨てた`; break;
+            ? `${R(S.uidCard[e.uid])}が${W(1 - e.side)}に直接攻撃`
+            : `${R(S.uidCard[e.uid])}→${R(S.uidCard[e.target])}`; break;
+        case 'destroy': line = `${R(S.uidCard[e.uid])}が倒れた`; break;
+        case 'bounce': line = `${R(S.uidCard[e.uid])}が手札に戻った`; break;
+        case 'territory': line = `${W(e.side)}のシールドが1枚手札に（残り${e.left}）${e.id ? `：${R(e.id)}` : ''}`; break;
+        case 'burn': line = `${W(e.side)}の手札がいっぱいで${R(e.id)}を捨てた`; break;
         case 'deckempty': line = `${W(e.side)}の山札が空。代わりにシールドから引く`; break;
         case 'end': line = resultText(e.winner, e.reason, me).title; break;
     }
+    // 相手のターンにあったことを集めておき、自分のターンが来たらまとめて見せる
+    if (e.t === 'turn' || e.t === 'extraturn') {
+        if (e.side === me) { if (S.oppLines.length) S.pendingSummary = S.oppLines.slice(); S.oppLines = []; }
+        else if (S.curSide !== e.side) S.oppLines = [];
+        S.curSide = e.side;
+    } else if (line && S.curSide !== me && e.t !== 'end') S.oppLines.push(line);
     if (line) {
         S.log.push(line);
         if (S.log.length > 200) S.log.shift();
-        $('#logLine').textContent = typeof line === 'string' ? line : `── ${line.text} ──`;
+        $('#logLine').textContent = logText(line);
     }
+    return line;
 }
+
+// ログの1行: カード名は印（\u0001id\u0002）で持ち、文字だけのときは「名前」、画面ではタップできるボタンにする
+const R = id => `\u0001${id}\u0002`;
+function logText(line) {
+    const t = typeof line === 'string' ? line : `── ${line.text} ──`;
+    return t.replace(/\u0001(.*?)\u0002/g, (m, id) => `「${cardName(id)}」`);
+}
+function logHTML(line) {
+    if (typeof line !== 'string') return `<div class="turnline">── ${esc(line.text)} ──</div>`;
+    return '<div>' + esc(line).replace(/\u0001(.*?)\u0002/g, (m, id) => `<button class="cardlink" data-id="${esc(id)}">「${esc(cardName(id))}」</button>`) + '</div>';
+}
+/** 中のカード名ボタンを押すと、そのカード（トークンも）の詳しい画面。閉じたら back に戻る */
+function wireCardLinks(root, back) {
+    root.querySelectorAll('.cardlink').forEach(b => b.onclick = () => { if (S.cards[b.dataset.id]) showDetail(b.dataset.id, { onClose: back }); });
+}
+
 
 function uidEl(uid) { return document.querySelector(`[data-uid="${uid}"]`); }
 /** 対象選びのときの要素（場の人か、手札の1枚） */
@@ -343,9 +375,17 @@ async function popupCard(id, cap, ms = 1000) {
     p.classList.add('hidden');
 }
 
-async function playEvents(events, view) {
+async function playEvents(events, view, lines = []) {
     const me = view.me;
-    for (const e of events) {
+    for (let i = 0; i < events.length; i++) {
+        const e = events[i];
+        // 今の演出が何なのかを真ん中の段に出す（相手の手は少し長めに見せる）
+        if (lines[i]) {
+            const ll = $('#logLine');
+            ll.textContent = logText(lines[i]);
+            ll.classList.add('now');
+            ll.classList.toggle('opp', e.side != null && e.side !== me);
+        }
         switch (e.t) {
             case 'turn':
                 await banner(e.side === me ? 'あなたのターン' : `${view.players[e.side].name}のターン`, e.side === me ? 'mine' : '');
@@ -505,7 +545,9 @@ function render() {
             e.dataset.uid = u.uid;
             if (u.kw.includes('守護')) e.classList.add('guard');
             if (u.sick && side === me) e.classList.add('sick');
-            if (side === me && myTurn && v.hints.attack[u.uid]) e.classList.add('ready');
+            // 緑＝相手に直接攻撃できる、黄＝人にだけ攻撃できる、なし＝攻撃できない（相手の人は「相手の次のターンに」）
+            if (u.can === 'face') e.classList.add('can-face');
+            else if (u.can === 'unit') e.classList.add('can-unit');
             e.onclick = () => onUnitTap(u, side);
             box.appendChild(e);
         }
@@ -768,7 +810,7 @@ function kwHelpHTML(kws) {
     return `<div class="kwhelp">${kws.map(k => `<div><b>${esc(k)}</b>${esc(S.kwHelp[k] || '')}</div>`).join('')}</div>`;
 }
 
-function showDetail(id, { unit = null, action = null, why = null } = {}) {
+function showDetail(id, { unit = null, action = null, why = null, onClose = null } = {}) {
     const c = S.cards[id];
     S.sheetKind = 'detail';
     const kws = unit ? [...new Set([...unit.kw, ...c.keywords.filter(k => k === 'トリガー')])] : c.keywords;
@@ -787,13 +829,14 @@ function showDetail(id, { unit = null, action = null, why = null } = {}) {
         </div>
       </div>
       ${kwHelpHTML(kws)}
+      ${unit ? `<div class="why">${canText(unit)}</div>` : ''}
       ${why ? `<div class="why">${esc(why)}</div>` : ''}
       <div class="row">
         ${action ? `<button class="btn primary" data-a="go">${esc(action.label)}</button>` : ''}
-        <button class="btn" data-a="close">閉じる</button>
+        <button class="btn" data-a="close">${onClose ? 'もどる' : '閉じる'}</button>
       </div>`, b => {
         b.querySelector('.slot').replaceWith(cardFace(id, { unit, big: true }));
-        b.querySelector('[data-a=close]').onclick = closeSheet;
+        b.querySelector('[data-a=close]').onclick = () => { closeSheet(); if (onClose) onClose(); };
         if (action) b.querySelector('[data-a=go]').onclick = action.run;
     });
 }
@@ -882,11 +925,31 @@ function renderResult() {
 
 function showLog() {
     S.sheetKind = 'log';
-    const lines = S.log.slice(-80).map(l => typeof l === 'string' ? `<div>${esc(l)}</div>` : `<div class="turnline">── ${esc(l.text)} ──</div>`).join('');
-    openSheet(`<h2>ログ</h2><div class="loglist">${lines || '<span class="meta">まだ何もない</span>'}</div><button class="btn" data-a="close">閉じる</button>`, b => {
+    const lines = S.log.slice(-80).map(logHTML).join('');
+    openSheet(`<h2>ログ</h2><p class="meta">カード名を押すと効果が見られる</p><div class="loglist">${lines || '<span class="meta">まだ何もない</span>'}</div><button class="btn" data-a="close">閉じる</button>`, b => {
         b.querySelector('[data-a=close]').onclick = closeSheet;
+        wireCardLinks(b, showLog);
         b.scrollTop = b.scrollHeight;
     });
+}
+
+/** 相手のターンにあったこと（自分のターンの始めに出す） */
+function showTurnSummary(lines, oppName) {
+    S.sheetKind = 'summary';
+    openSheet(`<h2>${esc(oppName)}のターンにあったこと</h2>
+      <div class="loglist">${lines.map(logHTML).join('')}</div>
+      <button class="btn primary" data-a="close">OK</button>`, b => {
+        b.querySelector('[data-a=close]').onclick = closeSheet;
+        wireCardLinks(b, () => showTurnSummary(lines, oppName));
+    });
+}
+
+function canText(u) {
+    const mine = S.view && S.view.players[S.view.me].field.some(x => x.uid === u.uid);
+    const when = S.view && S.view.active === (mine ? S.view.me : 1 - S.view.me) ? '今' : (mine ? '次の自分のターンに' : '相手の次のターンに');
+    if (u.can === 'face') return `${when}、${mine ? '相手' : 'あなた'}に直接攻撃できる（緑の枠）`;
+    if (u.can === 'unit') return `${when}、${mine ? '相手' : 'あなた'}の人にだけ攻撃できる（黄色の枠）`;
+    return `${when}は攻撃できない（枠なし）`;
 }
 
 function showCardList() {
@@ -931,6 +994,7 @@ function showRules() {
           <li>カードを1枚引く。マナの上限が1増えて（最大${R.maxMana}）、全部回復する</li>
           <li>マナを払って手札の人を場に出す（${R.fieldMax}人まで）／術を使う。順番は自由</li>
           <li>場の人で攻撃する。出したターンは攻撃できない（疾走・突進は例外）</li>
+          <li>場の人の枠の色: 緑＝相手に直接攻撃できる、黄色＝相手の人にだけ攻撃できる、枠なし＝攻撃できない。相手の人の色は「相手の次のターンに」どうなるか</li>
         </ul>
         <h3>攻撃</h3>
         <ul>

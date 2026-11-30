@@ -295,3 +295,12 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 }
 /* 手札の1枚を選ぶとき: 選べる札は緑の枠で浮かせる（出せる札の青と混ぜない） */
 .hand .card.targetable { box-shadow: 0 0 0 3px var(--ok) !important; border-color: var(--ok) !important; transform: translateY(-6px); }
+
+/* 攻撃できるか: 緑＝相手に直接攻撃できる、黄＝人にだけ（選択中・対象の赤や青の枠が優先） */
+.unit.can-face:not(.targetable):not(.selected) { box-shadow: 0 0 0 3px var(--ok); }
+.unit.can-unit:not(.targetable):not(.selected) { box-shadow: 0 0 0 3px #e3a008; }
+/* 今の演出の説明 */
+.logline.now { color: var(--ink); font-weight: 700; font-size: 13px; }
+.logline.now.opp { color: var(--hp); }
+/* ログのカード名 */
+.cardlink { background: none; border: none; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
