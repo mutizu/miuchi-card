@@ -40,6 +40,11 @@ const SELECTORS = [
     ['自分の人1体', { side: 'me', mode: 'choose' }],
     ['他の人全員', { side: 'any', mode: 'all', exSelf: true }],
     ['人全員', { side: 'any', mode: 'all' }],
+    ['場の全ての人', { side: 'any', mode: 'all' }],
+    ['場の人全員', { side: 'any', mode: 'all' }],
+    ['場にいる人全員', { side: 'any', mode: 'all' }],
+    ['場にいる全ての人', { side: 'any', mode: 'all' }],
+    ['全ての人', { side: 'any', mode: 'all' }],
     ['人1体', { side: 'any', mode: 'choose' }],
     ['この人', { side: 'me', mode: 'self' }],
     ['出した人', { side: 'me', mode: 'summoned' }], // 同じ効果の中で「〜を出す」で出した人
@@ -143,7 +148,7 @@ function parseAction(raw) {
     const p = parseSelector(s);
     if (!p) return null;
     const { sel, rest } = p;
-    if ((m = rest.match(/^に(\d+)ダメージ$/))) return { op: 'damage', sel, n: +m[1] };
+    if ((m = rest.match(/^に(\d+|X)ダメージ(?:を与える)?$/))) return { op: 'damage', sel, n: m[1] === 'X' ? 'X' : +m[1] };
     if ((m = rest.match(/^を破壊$/))) return { op: 'destroy', sel };
     if ((m = rest.match(/^を手札に戻す$/))) return { op: 'bounce', sel };
     if ((m = rest.match(/^を([+-]\d+)\/([+-]\d+)$/))) return { op: 'buff', sel, atk: +m[1], hp: +m[2] };
@@ -171,7 +176,8 @@ function parseEffects(text, type, errors) {
             let mm;
             if ((mm = def.match(/^この試合(?:中)?(?:に|で)?(?:自分の)?(?:場に)?出た(?:タイプ)?「?(.+?)」?(?:カード|の人)?の(?:枚数|数)$/))) effects.xDef = { kind: 'played', match: mm[1], text: sentence };
             else if (/^このターンに使ったカードの枚数/.test(def)) effects.xDef = { kind: 'turn', text: sentence };
-            else errors.push(`「${sentence}」: X の数え方が読めない（「この試合で自分の場に出たタイプ〇〇の人の数」「このターンに使ったカードの枚数」など）`);
+            else if (/^(?:今)?(?:お互いの|両方の)?場に(?:いる|出ている)人(?:全員)?の数$/.test(def)) effects.xDef = { kind: 'field', text: sentence };
+            else errors.push(`「${sentence}」: X の数え方が読めない（「この試合で自分の場に出たタイプ〇〇の人の数」「このターンに使ったカードの枚数」「場にいる人の数」など）`);
             continue;
         }
         if ((m = body.match(/^【(.+?)】\s*/))) { name = m[1]; body = body.slice(m[0].length); }

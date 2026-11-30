@@ -282,6 +282,7 @@ function candidates(s, ctxSide, sel, selfUid) {
 function xValue(s, ctx) {
     const d = ctx.cardId ? def(s, ctx.cardId) : null;
     if (d && d.xDef && d.xDef.kind === 'played') return (s.players[ctx.side].fieldLog || []).filter(id => (def(s, id).tribes || []).includes(d.xDef.match)).length;
+    if (d && d.xDef && d.xDef.kind === 'field') return s.players.reduce((n, p) => n + p.field.filter(u => hpLeft(u) > 0).length, 0); // 今両方の場にいる人の数
     return Math.max(1, s.players[ctx.side].played || 0);
 }
 
@@ -461,9 +462,10 @@ function runAction(s, ctx, a) {
                 break;
             default: {
                 const targets = resolveTargets(s, ctx, a.sel);
+                const dmgN = a.n === 'X' ? xValue(s, ctx) : a.n; // 「X ダメージ」の X は、ダメージを与える前に1回だけ数える
                 for (const u of targets) {
                     switch (a.op) {
-                        case 'damage': damage(s, u, a.n, ctx.selfUid ?? 'spell'); break;
+                        case 'damage': damage(s, u, dmgN, ctx.selfUid ?? 'spell'); break;
                         case 'destroy': u.destroyed = true; emit(s, { t: 'mark', uid: u.uid }); break;
                         case 'heal': {
                             const n = Math.min(u.dmg, a.n);

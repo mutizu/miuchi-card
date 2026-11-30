@@ -839,6 +839,7 @@ function xNow(id) {
         const n = (v.players[v.me].fieldLog || []).filter(h => (S.cards[h]?.tribes || []).includes(c.xDef.match)).length;
         return n + (c.type === '人' && (c.tribes || []).includes(c.xDef.match) ? 1 : 0);
     }
+    if (c.xDef && c.xDef.kind === 'field') return v.players.reduce((n, p) => n + p.field.length, 0); // 今両方の場にいる人の数
     return (v.players[v.me].played || 0) + 1;
 }
 function xNote(c) {
@@ -847,6 +848,7 @@ function xNote(c) {
     const x = xNow(c.id);
     const now = v && v.hints && x != null ? `（今使うと X=${x}）` : '';
     if (c.xDef && c.xDef.kind === 'played') return `<div class="meta">X＝この試合で自分の場に出たタイプ${esc(c.xDef.match)}の人の数（効果で出た人も数える）${now}</div>`;
+    if (c.xDef && c.xDef.kind === 'field') return `<div class="meta">X＝今両方の場にいる人の数${now}</div>`;
     return `<div class="meta">X＝このターンに使ったカードの枚数（これも含む）${now}</div>`;
 }
 
@@ -1031,31 +1033,50 @@ function showCardList() {
 function showRules() {
     S.sheetKind = 'rules';
     const R = S.rules;
+    const size = R.deckSize || S.deck.length, copies = R.maxCopies || 2;
     openSheet(`<h2>ルール</h2>
       <div class="rules">
         <h3>準備</h3>
         <ul>
-          <li>デッキは${S.deck.length}枚（全部ちがうカード）。山札から${R.territory}枚を裏向きで「シールド」にし、${R.openingHand}枚が手札</li>
+          <li>デッキは${size}枚。同じカードは${copies}枚まで。最初の画面の「デッキを組む」で自分で組める（そのスマホに保存）。組んでいないときは「おまかせデッキ」で遊ぶ</li>
+          <li>山札から${R.territory}枚を裏向きで「シールド」にし、${R.openingHand}枚が手札</li>
           <li>${R.firstTerritory != null && R.firstTerritory !== R.territory ? `先攻はシールド${R.firstTerritory}枚で、` : '先攻は'}最初のターンにカードを引かない。後攻は「おまけ」（0コストでマナ+1）を1枚もらう</li>
         </ul>
         <h3>自分のターン</h3>
         <ul>
           <li>カードを1枚引く。マナの上限が1増えて（最大${R.maxMana}）、全部回復する</li>
-          <li>マナを払って手札の人を場に出す（${R.fieldMax}人まで）／術を使う。順番は自由</li>
+          <li>マナを払って、手札の人を場に出す（${R.fieldMax}人まで）／術を使う。順番も枚数も自由</li>
           <li>場の人で攻撃する。出したターンは攻撃できない（疾走・突進は例外）</li>
-          <li>場の人の枠の色: 緑＝相手に直接攻撃できる、黄色＝相手の人にだけ攻撃できる、枠なし＝攻撃できない。相手の人の色は「相手の次のターンに」どうなるか</li>
+          <li>手札は${R.handMax}枚まで。それより多く入ってきたカードは捨て札へ</li>
         </ul>
         <h3>攻撃</h3>
         <ul>
           <li>相手の人を殴ると、お互いに攻撃力ぶんのダメージ。ダメージは次のターンにも残る</li>
           <li>相手の場に「守護」持ちがいなければ、相手に直接攻撃できる。当たると相手のシールドが1枚、相手の手札に入る</li>
-          <li>${R.battleDeathBreaks ? '戦闘で倒された人の持ち主も、シールドを1枚手札に入れる（術で倒されたときは入らない）' : '人が倒されてもシールドは割れない。割れるのは直接攻撃を受けたときだけ'}</li>
-          <li>シールドから入ったカードが「トリガー」持ちなら、その場でタダで出せる</li>
+          <li>${R.battleDeathBreaks ? '戦闘で倒された人の持ち主も、シールドを1枚手札に入れる（術で倒されたときは入らない）' : '人が倒されてもシールドは割れない。割れるのは直接攻撃を受けたときと、シールドを削る効果のときだけ'}</li>
+          <li>シールドから入ったカードが「トリガー」持ちなら、その場でタダで出せる（術ならタダで使える）</li>
         </ul>
         <h3>勝ち負け</h3>
         <ul>
           <li>シールドが0枚の相手に直接攻撃したら勝ち</li>
           <li>${R.deckOut === 'territory' ? '山札が無いときは、引く代わりにシールドが1枚手札に入る。シールドも無くて引けなかったら負け' : '山札が無くて引けなくなったら、シールドの多い方の勝ち（同じなら引き分け）'}</li>
+          <li>メニューの「降参する」で負けを認められる</li>
+        </ul>
+        <h3>カードの効果</h3>
+        <ul>
+          <li>人の効果は、書いてあるときに起きる。登場時＝場に出たとき、ラストワード＝倒れたとき、攻撃時＝攻撃したとき、ターン終了時＝自分のターンの終わり</li>
+          <li>術は使ったらすぐ効いて、捨て札へ</li>
+          <li>効果で出てきた人は、倒れると捨て札に行かずに消える</li>
+          <li>X の数え方はカードごとに書いてある。手札のカードには、今使ったときの X が出る</li>
+          <li>タイプは仲間の印。そのタイプの人を数えるカードがある</li>
+          <li>条件を満たした手札は黄色く光る（別のカードに変わった、「Xが N 以上なら」に届いた など）</li>
+          <li>手札のコストの数字が赤いときは、相手の効果でコストが上がっている</li>
+        </ul>
+        <h3>画面の見方</h3>
+        <ul>
+          <li>場の人の枠の色: 緑＝相手に直接攻撃できる、黄色＝相手の人にだけ攻撃できる、枠なし＝攻撃できない。相手の人の色は「相手の次のターンに」どうなるか</li>
+          <li>カードを押すと詳しい説明が出る。効果の文やログの「カード名」を押すと、そのカードが見られる</li>
+          <li>「捨て札」で、両方の捨て札と除外されたカードが見られる。相手のターンが終わると、相手が何をしたかのまとめが出る</li>
         </ul>
         <h3>キーワード</h3>
         ${kwHelpHTML(Object.keys(S.kwHelp))}
