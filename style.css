@@ -18,7 +18,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; height: 100%; overflow-x: clip; } /* 端の炎やバッジで、スマホの画面が横に広がらないように */
 body {
   background: var(--bg);
   color: var(--ink);
@@ -68,6 +68,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 /* ---------- 対戦画面 ---------- */
 #game {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 中身に押されて画面より広くならないように */
   grid-template-rows: auto 1fr auto 1fr auto auto;
   max-width: 520px; margin: 0 auto;
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
@@ -101,8 +102,8 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .endturn.go { background: var(--accent); border-color: var(--accent); color: #fff; }
 
 .field {
-  display: flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 8px 8px; min-height: calc(var(--cw) * 4 / 3 + 16px);
+  display: flex; align-items: center; justify-content: center; gap: var(--fgap, 16px);
+  padding: 8px 14px; overflow-x: clip; /* 端の炎・バッジで画面が横に広がらないように */ min-height: calc(var(--cw) * 4 / 3 + 16px);
 }
 .field.opp { align-items: flex-end; }
 .field.me { align-items: flex-start; }
@@ -162,6 +163,35 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .unit.targetable.mine { box-shadow: 0 0 0 3px var(--ok); }
 .unit { transition: transform .15s; }
 
+/* 威圧: カードの後ろでメラメラ燃える縁。後ろに敷くので、攻撃できる枠（緑・黄）は上に見える */
+.ikatsu { isolation: isolate; }
+.ikatsu .aura-glow, .ikatsu .aura-flame { position: absolute; z-index: -1; pointer-events: none; }
+.ikatsu .aura-glow {
+  inset: 0; border-radius: var(--radius);
+  animation: ikatsu-glow 1.3s ease-in-out infinite;
+}
+.ikatsu .aura-flame {
+  /* 上は炎を高く、横と下は細く。中身（カードの所）はくり抜いて縁だけ燃やす */
+  inset: -22px -10px -7px; padding: 20px 9px 6px; border-radius: 18px 18px 12px 12px;
+  background:
+    radial-gradient(ellipse 5px 15px at 50% 100%, #fffbe0 0%, #ffe04a 30%, #8fe03a 62%, rgba(60, 170, 40, 0) 82%) 0 0 / 11px 26px repeat,
+    radial-gradient(ellipse 4px 11px at 50% 100%, #fff6c0 0%, #ffc61a 35%, #5ccf3a 65%, rgba(40, 150, 40, 0) 85%) 5px 11px / 9px 20px repeat,
+    radial-gradient(ellipse 8px 18px at 50% 100%, rgba(255, 240, 150, .9) 0%, rgba(255, 190, 0, .75) 40%, rgba(255, 170, 0, 0) 80%) 2px 5px / 16px 32px repeat;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  filter: blur(.7px) saturate(1.4) drop-shadow(0 0 3px rgba(120, 220, 60, .9));
+  transform-origin: 50% 100%;
+  animation: ikatsu-rise .7s linear infinite, ikatsu-flicker .4s steps(3) infinite;
+}
+@keyframes ikatsu-rise { to { background-position: 0 -26px, 5px -9px, 2px -27px; } }
+@keyframes ikatsu-flicker { 0% { opacity: 1; transform: scaleY(1); } 33% { opacity: .85; transform: scaleY(1.04); } 66% { opacity: .95; transform: scaleY(.98); } }
+@keyframes ikatsu-glow {
+  0%, 100% { box-shadow: 0 0 6px 3px rgba(110, 215, 50, .95), 0 0 16px 7px rgba(255, 196, 0, .65); }
+  35% { box-shadow: 0 0 10px 4px rgba(140, 235, 60, 1), 0 0 26px 11px rgba(255, 196, 0, .8); }
+  70% { box-shadow: 0 0 5px 2px rgba(100, 205, 45, .9), 0 0 13px 5px rgba(255, 196, 0, .55); }
+}
+@media (prefers-reduced-motion: reduce) { .ikatsu .aura-glow, .ikatsu .aura-flame { animation: none; } }
+
 .hand {
   display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-end; gap: 14px 6px;
   padding: 14px 10px 12px; min-height: 140px; background: #ebe8e2; border-top: 1px solid var(--line);
@@ -215,6 +245,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .rules { font-size: 14px; line-height: 1.7; }
 .rules h3 { font-size: 15px; margin: 10px 0 2px; }
 .rules ul { margin: 0; padding-left: 1.2em; }
+.rules p.meta { margin: 6px 0 4px; font-size: 12px; }
 .loglist { font-size: 13px; line-height: 1.7; color: var(--ink); }
 .loglist .turnline { color: var(--sub); }
 .result { text-align: center; font-size: 34px; font-weight: 800; margin: 6px 0 0; }

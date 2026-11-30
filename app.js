@@ -303,7 +303,7 @@ function noteEvent(e, view) {
         case 'attack': line = e.target === 'face'
             ? `${R(S.uidCard[e.uid])}が${W(1 - e.side)}に直接攻撃`
             : `${R(S.uidCard[e.uid])}→${R(S.uidCard[e.target])}`; break;
-        case 'destroy': line = `${R(S.uidCard[e.uid])}が倒れた`; break;
+        case 'destroy': line = `${R(S.uidCard[e.uid])}が${e.vanish ? '消滅した' : '倒れた'}`; break;
         case 'bounce': line = `${R(S.uidCard[e.uid])}が手札に戻った`; break;
         case 'territory': line = `${W(e.side)}のシールドが1枚手札に（残り${e.left}）${e.id ? `：${R(e.id)}` : ''}`; break;
         case 'burn': line = `${W(e.side)}の手札がいっぱいで${R(e.id)}を捨てた`; break;
@@ -461,7 +461,11 @@ async function playEvents(events, view, lines = []) {
 
 function fitSizes() {
     const w = Math.min(window.innerWidth, 520);
-    const cw = Math.floor(Math.min(96, (w - 16 - 6 * 4) / 5));
+    // 場は最大5体。隣との隙間を広めにとって（威圧の炎やバッジが重ならないよう）、5体並んでも収まる幅にする
+    // 両端は、はみ出すバッジ・炎のぶん 14px ずつあける
+    const gap = w < 360 ? 9 : w < 420 ? 12 : 16;
+    document.documentElement.style.setProperty('--fgap', gap + 'px');
+    const cw = Math.floor(Math.min(96, (w - 28 - gap * 4) / 5));
     // 縦が短い端末では高さからも制限する
     const hLimit = Math.floor((window.innerHeight - 44 * 2 - 34 - 140 - 40) / 2 * 3 / 4);
     document.documentElement.style.setProperty('--cw', Math.max(48, Math.min(cw, hLimit)) + 'px');
@@ -493,6 +497,11 @@ function cardFace(id, { unit = null, cost = false, big = false, extraKw = [], co
             const tags = el('div', 'kwtags');
             for (const k of kws) tags.appendChild(el('span', '', esc(k)));
             e.appendChild(tags);
+        }
+        // 威圧持ちは、場（と大きく見せるとき）にメラメラ燃える縁をつける（カードの後ろに敷くので、攻撃できる枠の色は上に見える）
+        if ((unit || big) && kws.includes('威圧')) {
+            e.classList.add('ikatsu');
+            e.prepend(el('div', 'aura-flame'), el('div', 'aura-glow'));
         }
     } else {
         e.appendChild(el('div', 'spellmark', '術'));
@@ -842,6 +851,7 @@ const TERM_HELP = [
     ['リリース', '（リリース2なら）自分の捨て札から、コストが2以下の人を1体場に出す。コストの大きい人から選ばれる（同じならランダム）。出しても登場時は起きない'],
     ['ラストワード', 'この人が倒れたときに起きる'],
     ['除外', '捨て札にも行かずに、その試合から消える（消えたカードは両方に見える）'],
+    ['消滅', '場から消える。ラストワードは起きず、捨て札にも行かない（除外に入る）'],
     ['それ', '「それに」「それは」の「それ」は、直前に場に出した人・手札に加えたカード'],
     ['削る', '相手のシールドを削ると、そのカードは相手の手札に入る（トリガーも起きる）'],
 ];
@@ -1015,6 +1025,18 @@ function showCardList() {
     });
 }
 
+// ルール画面の「効果の文に出てくる言葉」（タイミングと、効果で使う言葉）
+const RULE_TERMS = [
+    ['登場時', '場に出たときに起きる'],
+    ['ラストワード', '倒れたときに起きる'],
+    ['攻撃時', '攻撃したときに起きる'],
+    ['ターン終了時', '自分のターンの終わりに起きる'],
+    ['リリース', '（リリース2なら）自分の捨て札から、コストが2以下の人を1体場に出す。コストの大きい人から選ばれる（同じならランダム）。出しても登場時は起きない'],
+    ['除外', '捨て札にも行かずに、その試合から消える（消えたカードは両方に見える）'],
+    ['消滅', '場の人が消える。ラストワードは起きず、捨て札にも行かない（除外に入る）'],
+    ['選択', '（1）（2）…のどれか1つを、使うときに選ぶ'],
+];
+
 function showRules() {
     S.sheetKind = 'rules';
     const R = S.rules;
@@ -1050,26 +1072,27 @@ function showRules() {
         </ul>
         <h3>カードの効果</h3>
         <ul>
-          <li>人の効果は、書いてあるときに起きる。登場時＝場に出たとき、ラストワード＝倒れたとき、攻撃時＝攻撃したとき、ターン終了時＝自分のターンの終わり</li>
+          <li>人の効果は、書いてあるとき（登場時・ラストワードなど。下のキーワードを見てね）に起きる</li>
           <li>術は使ったらすぐ効いて、捨て札へ</li>
           <li>効果で出てきた人は、倒れると捨て札に行かずに消える</li>
           <li>「それに」「それは」の「それ」は、直前に場に出した人・手札に加えたカード</li>
-          <li>リリースN: 自分の捨て札から、コストがN以下の人を1体場に出す（コストの大きい人から。同じならランダム）。出しても登場時は起きない</li>
-          <li>除外: 捨て札にも行かずに、その試合から消える（消えたカードは両方に見える）</li>
-          <li>選択（1）（2）…のカードは、使うときにどれか1つを選ぶ</li>
           <li>X の数え方はカードの文に書いてある。試合中は文の後ろに今の X が出る</li>
           <li>タイプは仲間の印。そのタイプの人を数えるカードがある</li>
           <li>条件を満たした手札は黄色く光る（別のカードに変わった、「Xが N 以上なら」に届いた など）</li>
           <li>手札のコストの数字が赤いときは、相手の効果でコストが上がっている</li>
         </ul>
+        <h3>キーワード</h3>
+        <p class="meta">人についている能力</p>
+        ${kwHelpHTML(Object.keys(S.kwHelp))}
+        <p class="meta">効果の文に出てくる言葉</p>
+        ${kwHelpHTML([], RULE_TERMS)}
         <h3>画面の見方</h3>
         <ul>
           <li>場の人の枠の色: 緑＝相手に直接攻撃できる、黄色＝相手の人にだけ攻撃できる、枠なし＝攻撃できない。相手の人の色は「相手の次のターンに」どうなるか</li>
+          <li>威圧を持つ人は、まわりがメラメラ燃えている</li>
           <li>カードを押すと詳しい説明が出る。効果の文やログの「カード名」を押すと、そのカードが見られる</li>
           <li>「捨て札」で、両方の捨て札と除外されたカードが見られる。相手が何をしたかは、真ん中のログとメニューの「ログ」で見られる</li>
         </ul>
-        <h3>キーワード</h3>
-        ${kwHelpHTML(Object.keys(S.kwHelp))}
       </div>
       <button class="btn" data-a="close">閉じる</button>`, b => { b.querySelector('[data-a=close]').onclick = closeSheet; });
 }

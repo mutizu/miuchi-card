@@ -473,6 +473,7 @@ function runAction(s, ctx, a) {
                     switch (a.op) {
                         case 'damage': damage(s, u, dmgN, ctx.selfUid ?? 'spell'); break;
                         case 'destroy': u.destroyed = true; emit(s, { t: 'mark', uid: u.uid }); break;
+                        case 'vanish': u.destroyed = true; u.vanished = true; emit(s, { t: 'mark', uid: u.uid }); break; // 消滅: ラストワードは起きず、捨て札にも行かない
                         case 'heal': {
                             const n = Math.min(u.dmg, a.n);
                             u.dmg -= n;
@@ -531,12 +532,13 @@ function processDeaths(s) {
         for (const u of dead) {
             const p = s.players[u.owner];
             p.field = p.field.filter(x => x.uid !== u.uid);
-            if (!u.token) p.grave.push(u.id);
-            emit(s, { t: 'destroy', uid: u.uid, side: u.owner, combat: !!u.combat });
+            // 消滅した人は捨て札でなく除外へ（効果で出た人はそのまま消える）
+            if (!u.token) (u.vanished ? (p.exile = p.exile || []) : p.grave).push(u.id);
+            emit(s, { t: 'destroy', uid: u.uid, side: u.owner, combat: !!u.combat, vanish: !!u.vanished });
         }
         for (const u of dead) {
             if (u.combat && s.rules.battleDeathBreaks) breakTerritory(s, u.owner, 1, 'battle');
-            runTiming(s, u, '退場時');
+            if (!u.vanished) runTiming(s, u, '退場時');
             if (s.winner !== null) return;
         }
     }
@@ -560,10 +562,12 @@ function canAttack(u, toFace) {
 function attackTargets(s, u) {
     if (u.stunTill != null) return [];
     const enemy = s.players[other(u.owner)];
-    if (!enemy.field.length) return canAttack(u, true) ? ['face'] : [];
+    // 威圧持ちは人からは攻撃されない（守護も持っていたら威圧が優先で、壁にならない）
+    const open = enemy.field.filter(x => !hasKw(x, '威圧'));
+    if (!open.length) return canAttack(u, true) ? ['face'] : [];
     if (!canAttack(u, false)) return [];
-    const guards = hasKw(u, '守護無視') ? [] : enemy.field.filter(x => hasKw(x, '守護'));
-    const list = (guards.length ? guards : enemy.field).map(x => x.uid);
+    const guards = hasKw(u, '守護無視') ? [] : open.filter(x => hasKw(x, '守護'));
+    const list = (guards.length ? guards : open).map(x => x.uid);
     if (s.rules.directAttack === 'anytime' && !guards.length && canAttack(u, true)) list.push('face');
     return list;
 }

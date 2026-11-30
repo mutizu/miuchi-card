@@ -14,7 +14,7 @@ const path = IS_NODE ? require('path') : null;
 const CSV_PATH = IS_NODE ? path.join(__dirname, 'cards.csv') : null;
 const PHOTO_DIR = IS_NODE ? path.join(__dirname, 'photos') : null;
 
-const KEYWORDS = ['疾走', '突進', '守護', '守護無視', '必殺', '2回攻撃', 'トリガー', '攻撃できない'];
+const KEYWORDS = ['疾走', '突進', '守護', '守護無視', '必殺', '2回攻撃', 'トリガー', '攻撃できない', '威圧'];
 const KEYWORD_HELP = {
     '疾走': '出したターンから、何にでも攻撃できる',
     '突進': '出したターンから、相手の人に攻撃できる（直接攻撃はできない）',
@@ -24,6 +24,7 @@ const KEYWORD_HELP = {
     '必殺': '戦闘でダメージを与えた人を必ず倒す',
     '2回攻撃': '1ターンに2回攻撃できる',
     'トリガー': 'シールドから手札に入ったとき、タダで出せる（術ならタダで使える）',
+    '威圧': '相手の人はこの人を攻撃できない（術や効果は当たる。守護も持っていたら威圧が優先で、壁にならない）',
 };
 // 「ラストワード」（倒れたとき）は中では '退場時' として扱う。CSV はどちらで書いても読める
 const TIMINGS = ['登場時', 'ラストワード', '退場時', '攻撃時', 'ターン終了時'];
@@ -158,6 +159,7 @@ function parseAction(raw) {
     const { sel, rest } = p;
     if ((m = rest.match(/^に(\d+|X)ダメージ(?:を与える)?$/))) return { op: 'damage', sel, n: m[1] === 'X' ? 'X' : +m[1] };
     if ((m = rest.match(/^を破壊$/))) return { op: 'destroy', sel };
+    if ((m = rest.match(/^を消滅(?:させる)?$/))) return { op: 'vanish', sel }; // ラストワードは起きず、捨て札にも行かない
     if ((m = rest.match(/^を手札に戻す$/))) return { op: 'bounce', sel };
     if ((m = rest.match(/^を([+-]\d+)\/([+-]\d+)$/))) return { op: 'buff', sel, atk: +m[1], hp: +m[2] };
     if ((m = rest.match(/^の体力を(\d+)回復$/))) return { op: 'heal', sel, n: +m[1] };
