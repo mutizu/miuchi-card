@@ -359,6 +359,7 @@ function runAction(s, ctx, a) {
                 emit(s, { t: 'addTerritory', side: ctx.side, count: p.territory.length });
                 break;
             case 'breakOpp': breakTerritory(s, other(ctx.side), a.n, 'effect'); break;
+            case 'selfBreak': breakTerritory(s, ctx.side, a.n, 'effect'); break; // 自分のシールドを手札に（トリガーは使っても使わなくてもいい）
             case 'exileOpp': {
                 // 相手の手札からランダムに除外する。何が消えたかは両方に見せる
                 const foe = s.players[other(ctx.side)];
@@ -502,7 +503,9 @@ function runAction(s, ctx, a) {
                             const owner = s.players[u.owner];
                             owner.field = owner.field.filter(x => x.uid !== u.uid);
                             emit(s, { t: 'bounce', uid: u.uid, side: u.owner });
-                            if (!u.token) addToHand(s, u.owner, u.id, 'bounce');
+                            // 効果で出た人（〇〇の写しなど）も手札に戻る。戻ったらふつうのカード（枚数の点検用に数えておく）
+                            if (u.token && def(s, u.id).inDeck) owner.created = (owner.created || 0) + 1;
+                            addToHand(s, u.owner, u.id, 'bounce');
                             break;
                         }
                     }

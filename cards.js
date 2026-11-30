@@ -120,8 +120,8 @@ const KW_RE = () => KEYWORDS.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).
 
 function parseAction(raw) {
     // 末尾の（かっこ書き）は説明として読み飛ばす
-    // 頭の「〜なので」は理由（ネタ）として読み飛ばす（カードの文には出る）
-    const s = norm(raw).replace(/Ｘ/g, 'X').replace(/[（(][^（()）]*[）)]$/, '').trim().replace(/する$/, '').replace(/^.+?なので/, '');
+    // 頭の「〜なので」「〜したので」は理由（ネタ）として読み飛ばす（カードの文には出る）。「一枚」「一体」「一回」は 1
+    const s = norm(raw).replace(/Ｘ/g, 'X').replace(/[（(][^（()）]*[）)]$/, '').trim().replace(/する$/, '').replace(/^.+?ので/, '').replace(/一(?=[枚体回])/g, '1');
     let m;
     // 「〜をN回」「〜をX回」（X＝このターンに使ったカードの枚数）
     if ((m = s.match(/^(.+)を(\d+|X)回$/)) || (m = s.match(/^(.+?)\s*[×✕*](\d+|X)$/))) {
@@ -148,6 +148,8 @@ function parseAction(raw) {
     if ((m = s.match(/^「(.+?)」を(?:(\d+)体)?(?:場に)?出す$/)) || (m = s.match(/^「(.+?)」(\d+)体を(?:場に)?出す$/))) return { op: 'summon', token: m[1], n: m[2] ? +m[2] : 1 };
     if ((m = s.match(/^(?:シールド|縄張り)を(\d+)枚増やす$/))) return { op: 'addTerritory', n: +m[1] };
     if ((m = s.match(/^相手の(?:シールド|縄張り)を(\d+)枚(?:削る|割る|ブレイク)$/))) return { op: 'breakOpp', n: +m[1] };
+    // 自分のシールドを手札に入れる（トリガーも起きる）
+    if ((m = s.match(/^(?:自分の)?シールドを(\d+)枚手札に(?:加える|入れる)$/))) return { op: 'selfBreak', n: +m[1] };
     if ((m = s.match(/^マナを(\d+)増やす$/))) return { op: 'mana', n: +m[1] };
     if (/^(追加ターンを行う|追加ターン|もう1ターン行う)$/.test(s)) return { op: 'extraTurn' };
     // 「次の相手のターンの終了まで相手の手札全てはコストを+1」… 相手の次のターンが終わるまで、相手が出すカードのコストが上がる
