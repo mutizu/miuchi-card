@@ -815,9 +815,9 @@ function xNow(id) {
     const c = S.cards[id], v = S.view;
     if (!c || !v || !c.effects.some(e => /X/.test(e.text))) return null;
     if (c.xDef && c.xDef.kind === 'played') {
-        // この試合で出た〇〇カードの枚数（両者ぶん。使うこのカードも数える）
-        const n = (v.history || []).filter(h => (S.cards[h]?.name || '').includes(c.xDef.match)).length;
-        return n + (c.name.includes(c.xDef.match) ? 1 : 0);
+        // この試合で自分の場に出たタイプ〇〇の人の数（効果で出た写しも。このカードがその人なら、出たところで数える）
+        const n = (v.players[v.me].fieldLog || []).filter(h => (S.cards[h]?.tribes || []).includes(c.xDef.match)).length;
+        return n + (c.type === '人' && (c.tribes || []).includes(c.xDef.match) ? 1 : 0);
     }
     return (v.players[v.me].played || 0) + 1;
 }
@@ -826,7 +826,7 @@ function xNote(c) {
     const v = S.view;
     const x = xNow(c.id);
     const now = v && v.hints && x != null ? `（今使うと X=${x}）` : '';
-    if (c.xDef && c.xDef.kind === 'played') return `<div class="meta">X＝この試合で出た「${esc(c.xDef.match)}」の付くカードの枚数（両者ぶん、これも含む）${now}</div>`;
+    if (c.xDef && c.xDef.kind === 'played') return `<div class="meta">X＝この試合で自分の場に出たタイプ${esc(c.xDef.match)}の人の数（効果で出た人も数える）${now}</div>`;
     return `<div class="meta">X＝このターンに使ったカードの枚数（これも含む）${now}</div>`;
 }
 
@@ -847,7 +847,7 @@ function showDetail(id, { unit = null, action = null, why = null, onClose = null
         <div class="slot"></div>
         <div class="info">
           <div class="title">${esc(c.name)}</div>
-          <div class="meta">コスト ${c.cost} ・ ${stats}</div>
+          <div class="meta">コスト ${c.cost} ・ ${stats}${(c.tribes || []).length ? ` ・ タイプ ${esc(c.tribes.join('・'))}` : ''}</div>
           <div class="fx">${effectsHTML(c) || '<span class="meta">効果なし</span>'}</div>
           ${xNote(c)}
           ${c.upgrade && S.view ? `<div class="meta">この試合で自分の場に出た人: 今 ${S.view.players[S.view.me].entered || 0}/${c.upgrade.n}体（${esc(cardName(c.upgrade.to))}になるまで）</div>` : ''}
@@ -986,7 +986,7 @@ function showCardList() {
     const cell = id => {
         const c = S.cards[id];
         const stat = c.type === '人' ? `${c.atk}/${c.hp}` : '術';
-        const kw = c.keywords.length ? `［${c.keywords.join('・')}］` : '';
+        const kw = (c.keywords.length ? `［${c.keywords.join('・')}］` : '') + ((c.tribes || []).length ? ` タイプ${c.tribes.join('・')}` : '');
         const fx = c.effects.map(e => (e.name ? `【${e.name}】` : '') + e.text).join(' ');
         return `<div class="cell" data-id="${esc(id)}"><div class="slot"></div><div><div class="t">${esc(c.name)}</div><div class="d">コスト${c.cost} ${stat} ${esc(kw)}<br>${esc(fx)}</div></div></div>`;
     };

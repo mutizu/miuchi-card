@@ -126,6 +126,12 @@ function findUnit(s, uid) {
     return null;
 }
 
+/** 人が場に出たときの記録。p.entered は自分の場に出た人の数、p.fieldLog はその id（どちらも効果で出た写しを含む） */
+function noteEntered(s, p, u) {
+    p.entered = (p.entered || 0) + 1;
+    (p.fieldLog = p.fieldLog || []).push(u.id);
+}
+
 function makeUnit(s, owner, id, uid = s.seq++) {
     const d = def(s, id);
     return {
@@ -259,10 +265,10 @@ function candidates(s, ctxSide, sel, selfUid) {
     return list.filter(u => hpLeft(u) > 0);
 }
 
-/** そのカードの X。カードに「X＝この試合で出た〇〇カードの枚数」があればそれ、なければこのターンに使ったカードの枚数（最低1） */
+/** そのカードの X。カードに「X＝この試合で自分の場に出たタイプ〇〇の人の数」があればそれ、なければこのターンに使ったカードの枚数（最低1） */
 function xValue(s, ctx) {
     const d = ctx.cardId ? def(s, ctx.cardId) : null;
-    if (d && d.xDef && d.xDef.kind === 'played') return s.history.filter(id => def(s, id).name.includes(d.xDef.match)).length;
+    if (d && d.xDef && d.xDef.kind === 'played') return (s.players[ctx.side].fieldLog || []).filter(id => (def(s, id).tribes || []).includes(d.xDef.match)).length;
     return Math.max(1, s.players[ctx.side].played || 0);
 }
 
@@ -374,7 +380,7 @@ function runAction(s, ctx, a) {
                 if (ctx.selfToken) u.token = true;
                 else p.created = (p.created || 0) + 1; // デッキのカードの写しを作った（枚数の点検用）
                 p.field.push(u);
-                p.entered = (p.entered || 0) + 1;
+                noteEntered(s, p, u);
                 (ctx.summoned = ctx.summoned || []).push(u);
                 emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, revive: true });
                 break;
@@ -410,7 +416,7 @@ function runAction(s, ctx, a) {
                 p.grave.splice(p.grave.indexOf(id), 1);
                 const u = makeUnit(s, ctx.side, id);
                 p.field.push(u);
-                p.entered = (p.entered || 0) + 1;
+                noteEntered(s, p, u);
                 (ctx.summoned = ctx.summoned || []).push(u);
                 emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, release: true });
                 break;
@@ -426,7 +432,7 @@ function runAction(s, ctx, a) {
                     const u = makeUnit(s, ctx.side, a.tokenId);
                     u.token = true; // 効果で出した人は、デッキのカードの写しでも、倒れたら消える
                     p.field.push(u);
-                    p.entered = (p.entered || 0) + 1;
+                    noteEntered(s, p, u);
                     (ctx.summoned = ctx.summoned || []).push(u);
                     emit(s, { t: 'summon', side: ctx.side, unit: { ...u } });
                 }
@@ -541,7 +547,7 @@ function playCard(s, pi, card, target, free, choice = null) {
         const u = makeUnit(s, pi, card.id, card.uid);
         for (const k of card.kw || []) if (!hasKw(u, k)) u.kw.push(k); // 手札で付いた能力
         p.field.push(u);
-        p.entered = (p.entered || 0) + 1; // この試合で自分の場に出た人の数（写しも含む）
+        noteEntered(s, p, u);
         emit(s, { t: 'play', side: pi, id: card.id, uid: card.uid, free: !!free, unit: { ...u } });
         runTiming(s, u, '登場時', target, choice);
     } else {
@@ -736,7 +742,7 @@ function viewFor(s, me) {
             exile: (p.exile || []).slice(),
             hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id, kw: c.kw || [], up: !!c.up })) : p.hand.length,
             field: p.field.map(u => unitView(u, s)),
-            mana: p.mana, maxMana: p.maxMana, played: p.played || 0, entered: p.entered || 0,
+            mana: p.mana, maxMana: p.maxMana, played: p.played || 0, entered: p.entered || 0, fieldLog: (p.fieldLog || []).slice(),
         })),
         pending: null,
         hints: null,

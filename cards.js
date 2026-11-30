@@ -166,9 +166,9 @@ function parseEffects(text, type, errors) {
         if ((m = body.replace(/Ｘ/g, 'X').match(/^X\s*[=＝:]\s*(.+)$/))) {
             const def = m[1].trim();
             let mm;
-            if ((mm = def.match(/^この試合(?:中)?(?:に|で)?出た「?(.+?)」?(?:カード)?の枚数$/))) effects.xDef = { kind: 'played', match: mm[1], text: sentence };
+            if ((mm = def.match(/^この試合(?:中)?(?:に|で)?(?:自分の)?(?:場に)?出た(?:タイプ)?「?(.+?)」?(?:カード|の人)?の(?:枚数|数)$/))) effects.xDef = { kind: 'played', match: mm[1], text: sentence };
             else if (/^このターンに使ったカードの枚数/.test(def)) effects.xDef = { kind: 'turn', text: sentence };
-            else errors.push(`「${sentence}」: X の数え方が読めない（「この試合で出た〇〇カードの枚数」「このターンに使ったカードの枚数」など）`);
+            else errors.push(`「${sentence}」: X の数え方が読めない（「この試合で自分の場に出たタイプ〇〇の人の数」「このターンに使ったカードの枚数」など）`);
             continue;
         }
         if ((m = body.match(/^【(.+?)】\s*/))) { name = m[1]; body = body.slice(m[0].length); }
@@ -253,6 +253,7 @@ function buildCards(csvText, hasImage = () => true) {
             atk: type === '人' ? num(get(r, '攻撃')) : 0,
             hp: type === '人' ? num(get(r, '体力'), 1) : 0,
             keywords: keywords.filter(k => KEYWORDS.includes(k)),
+            tribes: get(r, 'タイプ').split(/[・、,\s]+/).map(norm).filter(Boolean), // 「X＝この試合で自分の場に出たタイプ〇〇の人の数」で数える仲間
             effectText: get(r, '効果'),
             quote: get(r, 'ひとこと'),
             image: get(r, '画像') || null,
@@ -356,7 +357,7 @@ function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(
     for (const c of Object.values(cards)) {
         out[c.id] = {
             id: c.id, name: c.name, type: c.type, cost: c.cost, atk: c.atk, hp: c.hp,
-            keywords: c.keywords, effects: [...(c.xDef ? [{ name: null, text: c.xDef.text }] : []), ...c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') })), ...(c.upgrade ? [{ name: null, text: c.upgrade.text }] : [])],
+            keywords: c.keywords, tribes: c.tribes || [], effects: [...(c.xDef ? [{ name: null, text: c.xDef.text }] : []), ...c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') })), ...(c.upgrade ? [{ name: null, text: c.upgrade.text }] : [])],
             quote: c.quote, image: c.image ? imageUrl(c.image) : null,
             inDeck: c.inDeck, target: c.target ? c.target.phrase : null, targetCount: c.target ? (c.target.n || 1) : 0,
             xDef: c.xDef ? { kind: c.xDef.kind, match: c.xDef.match || null } : null,

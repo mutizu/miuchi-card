@@ -22,6 +22,7 @@ function cloneState(s) {
             territory: p.territory.slice(),
             grave: p.grave.slice(),
             exile: (p.exile || []).slice(),
+            fieldLog: (p.fieldLog || []).slice(),
         })),
     };
 }
