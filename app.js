@@ -138,6 +138,7 @@ function goTop() {
     closeSheet();
     history.replaceState(null, '', location.pathname);
     show('top');
+    maybeShowPatches();
 }
 
 // ============================================================
@@ -162,6 +163,8 @@ socket.on('reconnect', () => { if (S.view || S.room) toast('つながった', 15
 
 async function unlockWith(k) {
     const data = await MiuchiCrypto.openData(k.key); // 合言葉が違えばここで例外
+    S.patches = data.patches || [];
+    setTimeout(maybeShowPatches, 600);
     const built = MiuchiCards.buildCards(data.csv, name => !!data.photos[name]);
     socket.init({
         key: k,
@@ -844,6 +847,7 @@ function xNow(id) {
         return n + (c.type === '人' && (c.tribes || []).includes(c.xDef.match) ? 1 : 0);
     }
     if (c.xDef && c.xDef.kind === 'field') return v.players.reduce((n, p) => n + p.field.length, 0); // 今両方の場にいる人の数
+    if (c.xDef && c.xDef.kind === 'chosenHp') return null; // 選ぶ人で変わるので、先には出さない
     return (v.players[v.me].played || 0) + 1;
 }
 // 効果の文に出てくる言葉の説明（キーワードではないもの）
@@ -1364,4 +1368,128 @@ function showGrave() {
     });
 }
 $('#btnGrave').onclick = showGrave;
+
+// ============================================================
+// 更新パッチ（公開するたびに、前の版とのカードの違いを自動でまとめたもの）
+// まだ見ていない更新があれば、トップに戻ったときに1回だけ出す。トップの「更新内容」からいつでも見られる
+// ============================================================
+
+function showPatches(list, title = '更新内容') {
+    S.sheetKind = 'patches';
+    const items = list.slice().reverse().map(p => `
+      <div class="patch">
+        <div class="pdate">${esc(p.date)}</div>
+        <ul>${p.lines.map(l => {
+            const m = l.match(/^【(.+?)】(.*)$/);
+            return m ? `<li><span class="ptag ptag-${esc(m[1])}">${esc(m[1])}</span>${esc(m[2])}</li>` : `<li>${esc(l)}</li>`;
+        }).join('')}</ul>
+      </div>`).join('');
+    openSheet(`<h2>${esc(title)}</h2>${items || '<p class="meta">まだ更新はない</p>'}<button class="btn" data-a="close">閉じる</button>`, b => {
+        b.querySelector('[data-a=close]').onclick = () => {
+            const last = S.patches && S.patches[S.patches.length - 1];
+            if (last) LS.set('miuchi.seenPatch', last.id);
+            closeSheet();
+        };
+    });
+}
+function maybeShowPatches() {
+    const list = S.patches || [];
+    if (!list.length || S.view || S.sheetKind) return; // 試合中や、ほかの画面を開いているときは出さない
+    const seen = LS.get('miuchi.seenPatch');
+    if (seen === list[list.length - 1].id) return;
+    const i = list.findIndex(p => p.id === seen);
+    showPatches(i >= 0 ? list.slice(i + 1) : list.slice(-1), '更新がありました');
+}
+$('#btnPatches').onclick = () => showPatches((S.patches || []).slice(-10));
+
+// ============================================================
+// デッキの複製とデッキコード
+//   コードは「MC1-」のあとに、カード番号（c27→27）を36進2桁ずつ並べたもの。LINE などで送って貼り付ければ同じデッキになる
+// ============================================================
+
+function deckToCode(ids) {
+    const nums = ids.map(id => (/^c\d+$/.test(id) ? +id.slice(1) : null));
+    if (nums.some(n => n == null || n > 1295)) return 'MCJ-' + btoa(unescape(encodeURIComponent(JSON.stringify(ids))));
+    return 'MC1-' + nums.sort((a, b) => a - b).map(n => n.toString(36).padStart(2, '0')).join('');
+}
+function codeToDeck(text) {
+    const s = String(text || '');
+    let m = s.match(/MC1-([0-9a-z]+)/i);
+    if (m && m[1].length % 2 === 0) {
+        const ids = [];
+        for (let i = 0; i < m[1].length; i += 2) {
+            const n = parseInt(m[1].slice(i, i + 2), 36);
+            ids.push('c' + (n < 100 ? String(n).padStart(2, '0') : String(n)));
+        }
+        return ids;
+    }
+    m = s.match(/MCJ-([A-Za-z0-9+/=]+)/);
+    if (m) { try { const ids = JSON.parse(decodeURIComponent(escape(atob(m[1])))); if (Array.isArray(ids)) return ids.map(String); } catch { } }
+    return null;
+}
+function uniqueDeckName(list, base) {
+    let name = base, k = 2;
+    while (list.some(d => d.name === name)) name = `${base}${k++}`;
+    return name.slice(0, 16);
+}
+$('#btnDeckCopy').onclick = () => {
+    const list = loadDecks();
+    if (list.length >= MAX_DECKS) return toast(`デッキは${MAX_DECKS}個まで`);
+    const d = { id: newDeckId(), name: uniqueDeckName(list, editName + 'のコピー'), cards: editDeck.slice() };
+    list.push(d);
+    saveDecks(list);
+    startEdit(d);
+    renderDeckEditor();
+    toast(`「${d.name}」を作った`);
+};
+$('#btnDeckCode').onclick = () => {
+    const code = deckToCode(editDeck);
+    const warn = deckProblemHere(editDeck);
+    S.sheetKind = 'deckcode';
+    openSheet(`<h2>「${esc(editName)}」のデッキコード</h2>
+      ${warn ? `<p class="why">${esc(warn)}（このままでも送れる）</p>` : ''}
+      <textarea class="codebox" readonly>${esc(code)}</textarea>
+      <div class="row"><button class="btn primary" data-a="copy">コピー</button><button class="btn" data-a="share">送る</button></div>
+      <button class="btn ghost" data-a="close">閉じる</button>`, b => {
+        const ta = b.querySelector('.codebox');
+        ta.onclick = () => ta.select();
+        b.querySelector('[data-a=copy]').onclick = async () => {
+            try { await navigator.clipboard.writeText(code); toast('コピーした'); }
+            catch { ta.select(); toast('選んだので、長押しでコピーしてね', 2400); }
+        };
+        b.querySelector('[data-a=share]').onclick = async () => {
+            const text = `身内カードのデッキ「${editName}」 ${code}`;
+            try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('コピーした'); } } catch { }
+        };
+        b.querySelector('[data-a=close]').onclick = closeSheet;
+    });
+};
+$('#btnDeckImport').onclick = () => {
+    S.sheetKind = 'deckimport';
+    openSheet(`<h2>デッキコードを読み込む</h2>
+      <p class="meta">もらったコードを貼り付けてね（前後に文字が付いていても大丈夫）</p>
+      <textarea class="codebox" placeholder="MC1-…"></textarea>
+      <p class="why" id="importErr"></p>
+      <div class="row"><button class="btn primary" data-a="go">読み込む</button><button class="btn" data-a="close">やめる</button></div>`, b => {
+        const ta = b.querySelector('.codebox');
+        ta.focus();
+        b.querySelector('[data-a=close]').onclick = closeSheet;
+        b.querySelector('[data-a=go]').onclick = () => {
+            const ids = codeToDeck(ta.value);
+            const err = m => { b.querySelector('#importErr').textContent = m; };
+            if (!ids || !ids.length) return err('コードが読めない');
+            const unknown = ids.filter(id => !S.pool.includes(id));
+            if (unknown.length) return err(`今は使えないカードが${unknown.length}枚入っている（公開版が古いかも。読み直してみて）`);
+            const list = loadDecks();
+            if (list.length >= MAX_DECKS) return err(`デッキは${MAX_DECKS}個まで。いらないデッキを消してね`);
+            const d = { id: newDeckId(), name: uniqueDeckName(list, 'もらったデッキ'), cards: ids };
+            list.push(d);
+            saveDecks(list);
+            closeSheet();
+            startEdit(d);
+            renderDeckEditor();
+            toast(`「${d.name}」として読み込んだ${deckProblemHere(ids) ? '（まだそろっていない）' : ''}`, 2400);
+        };
+    });
+};
 

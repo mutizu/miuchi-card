@@ -380,3 +380,18 @@ select { font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid va
   100% { transform: translateY(-6px) scale(1); filter: brightness(1); }
 }
 @keyframes shan-sweep { from { transform: translateX(-90%); } to { transform: translateX(90%); } }
+
+/* デッキの複製・コード */
+.deckshare { display: flex; gap: 6px; padding: 6px 14px 0; }
+.deckshare .btn { flex: 1; padding: 6px 4px; font-size: 12px; }
+.codebox { width: 100%; min-height: 72px; font: 14px/1.5 ui-monospace, Menlo, monospace; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); word-break: break-all; -webkit-user-select: text; user-select: text; }
+/* 更新パッチ */
+.patch { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+.patch .pdate { font-weight: 800; margin-bottom: 4px; }
+.patch ul { margin: 0; padding-left: 0; list-style: none; font-size: 13px; line-height: 1.6; }
+.patch li { margin: 3px 0; }
+.ptag { display: inline-block; font-size: 11px; font-weight: 800; padding: 0 6px; margin-right: 6px; border-radius: 4px; background: #e7e5e0; color: var(--ink); }
+.ptag-新カード { background: #dbeafe; color: #1e40af; }
+.ptag-強化 { background: #dcfce7; color: #166534; }
+.ptag-弱体化 { background: #fee2e2; color: #991b1b; }
+.ptag-名前 { background: #f3e8ff; color: #6b21a8; }

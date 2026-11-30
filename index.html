@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f4f2ee">
 <link rel="icon" href="data:,">
 <title>身内カード（仮）</title>
-<link rel="stylesheet" href="style.css?v=9fbb8e5a05">
+<link rel="stylesheet" href="style.css?v=44e5f45069">
 </head>
 <body>
 
@@ -54,6 +54,7 @@
     <div class="linkrow">
       <button id="btnCards" class="link">カード一覧</button>
       <button id="btnRules" class="link">ルール</button>
+      <button id="btnPatches" class="link">更新内容</button>
     </div>
   </div>
 </main>
@@ -69,6 +70,11 @@
     <select id="deckPick"></select>
     <button id="btnDeckRename" class="btn ghost">名前</button>
     <button id="btnDeckDelete" class="btn ghost">消す</button>
+  </div>
+  <div class="deckshare">
+    <button id="btnDeckCopy" class="btn ghost">複製</button>
+    <button id="btnDeckCode" class="btn ghost">コードで共有</button>
+    <button id="btnDeckImport" class="btn ghost">コードを読み込む</button>
   </div>
   <div id="deckCurve" class="curve"></div>
   <p id="deckMsg" class="deckmsg"></p>
@@ -130,12 +136,12 @@
 <div id="updateBar" class="updatebar hidden">新しい版があります <button id="btnReload" class="btn">読み直す</button></div>
 
 <script src="lib/mqtt.min.js?v=b088a7f904"></script>
-<script src="cards.js?v=242c910206"></script>
-<script src="engine.js?v=a6731d592c"></script>
+<script src="cards.js?v=c7f18ffa18"></script>
+<script src="engine.js?v=246e0e3557"></script>
 <script src="bot.js?v=e36b0777c9"></script>
-<script src="crypto.js?v=b2a9eed89c"></script>
+<script src="crypto.js?v=b3e89826ad"></script>
 <script src="net.js?v=a2f137e59a"></script>
 <script src="link.js?v=282d48e756"></script>
-<script src="app.js?v=0c508d7a97"></script>
+<script src="app.js?v=343d87a9aa"></script>
 </body>
 </html>

@@ -275,6 +275,7 @@ function candidates(s, ctxSide, sel, selfUid) {
     if (sel.side === 'me' || sel.side === 'any') list.push(...s.players[ctxSide].field);
     if (sel.side === 'opp' || sel.side === 'any') list.push(...s.players[other(ctxSide)].field);
     if (sel.exSelf) list = list.filter(u => u.uid !== selfUid);
+    if (sel.kw) list = list.filter(u => sel.kw.every(k => hasKw(u, k))); // 「守護を持つ人」など
     return list.filter(u => hpLeft(u) > 0);
 }
 
@@ -283,6 +284,12 @@ function xValue(s, ctx) {
     const d = ctx.cardId ? def(s, ctx.cardId) : null;
     if (d && d.xDef && d.xDef.kind === 'played') return (s.players[ctx.side].fieldLog || []).filter(id => (def(s, id).tribes || []).includes(d.xDef.match)).length;
     if (d && d.xDef && d.xDef.kind === 'field') return s.players.reduce((n, p) => n + p.field.filter(u => hpLeft(u) > 0).length, 0); // 今両方の場にいる人の数
+    if (d && d.xDef && d.xDef.kind === 'chosenHp') {
+        // 選んだ人の今の体力（その前の効果で増えた分も入る）。選んだ人がもういなければ 0
+        const t = Array.isArray(ctx.target) ? ctx.target[0] : ctx.target;
+        const u = t == null ? null : findUnit(s, t);
+        return u ? Math.max(0, hpLeft(u)) : 0;
+    }
     return Math.max(1, s.players[ctx.side].played || 0);
 }
 
@@ -440,6 +447,25 @@ function runAction(s, ctx, a) {
                 noteEntered(s, p, u);
                 (ctx.summoned = ctx.summoned || []).push(u);
                 emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, release: true });
+                break;
+            }
+            case 'tutor': {
+                // 自分の山札から、条件（コストN以下・キーワード）に合う人をランダムに出す。登場時は起きない
+                for (let k = 0; k < a.n; k++) {
+                    if (p.field.length >= s.rules.fieldMax) break;
+                    const pool = p.deck.filter(id => {
+                        const d = def(s, id);
+                        return d.type === '人' && (a.maxCost == null || d.cost <= a.maxCost) && (!a.kw || d.keywords.includes(a.kw));
+                    });
+                    if (!pool.length) break;
+                    const id = pool[Math.floor(s.rng() * pool.length)];
+                    p.deck.splice(p.deck.indexOf(id), 1);
+                    const u = makeUnit(s, ctx.side, id);
+                    p.field.push(u);
+                    noteEntered(s, p, u);
+                    (ctx.summoned = ctx.summoned || []).push(u);
+                    emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, tutor: true });
+                }
                 break;
             }
             case 'oppCostUp': {

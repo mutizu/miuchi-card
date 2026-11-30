@@ -46,7 +46,7 @@
         for (const [name, b] of Object.entries(data.photos || {})) {
             photos[name] = URL.createObjectURL(new Blob([unb64(b)], { type: name.endsWith('.png') ? 'image/png' : 'image/jpeg' }));
         }
-        return { csv: data.csv, photos };
+        return { csv: data.csv, photos, patches: data.patches || [] };
     }
 
     /** 通信用: 物 → 暗号文（文字列） */

@@ -98,6 +98,17 @@ function num(s, def = 0) {
 // ------------------------------------------------------------
 
 function parseSelector(str) {
+    // 「自分の守護を持つ人1体」「ランダムな相手の必殺を持つ人1体」… キーワードを持つ人だけが対象
+    const k = str.match(/^(ランダムな)?(相手の|自分の他の|自分の|他の)?([^をのに]+?)を持つ人(\d+)体/);
+    if (k) {
+        const kws = kwList(k[3]);
+        if (kws) {
+            const side = { '相手の': 'opp', '自分の他の': 'me', '自分の': 'me', '他の': 'any' }[k[2] || ''] || 'any';
+            const exSelf = k[2] === '自分の他の' || k[2] === '他の';
+            const n = +k[4];
+            return { sel: { side, mode: k[1] ? 'random' : 'choose', n: n > 1 ? n : undefined, exSelf, kw: kws, phrase: k[0] }, rest: str.slice(k[0].length) };
+        }
+    }
     // 「人2体」「相手の人3体」「ランダムな相手の人2体」… 2体以上を選ぶ（ランダムなら違う人をN体）
     const m = str.match(/^(ランダムな)?(相手の|自分の他の|自分の|他の)?人(\d+)体/);
     if (m && +m[3] >= 2) {
@@ -145,8 +156,15 @@ function parseAction(raw) {
     // リリースN … 自分の捨て札から、コストN以下の人を1体出す（コストの大きいものから。同じならランダム）
     // 「リアニメイトN」も同じ
     if ((m = s.match(/^(?:リリース|リアニメイト)(\d+)(?:を[1一]回(?:行う)?)?$/))) return { op: 'release', n: +m[1] };
+    // 山札から（コストN以下の）（キーワードを持つ）人を1体出す … 合うものからランダム。登場時は起きない
+    if ((m = s.match(/^(?:山札|デッキ)から(?:コスト(\d+)以下の)?(?:(.+?)を持つ)?(?:人|フォロワー)を(?:([0-9]+)(?:体|枚))?(?:場に)?出す$/))) {
+        const kw = m[2] ? norm(m[2]) : null;
+        if (kw && !KEYWORDS.includes(kw)) return null;
+        return { op: 'tutor', maxCost: m[1] ? +m[1] : null, kw, n: m[3] ? +m[3] : 1 };
+    }
     if ((m = s.match(/^「(.+?)」を(?:(\d+)体)?(?:場に)?出す$/)) || (m = s.match(/^「(.+?)」(\d+)体を(?:場に)?出す$/))) return { op: 'summon', token: m[1], n: m[2] ? +m[2] : 1 };
     if ((m = s.match(/^(?:シールド|縄張り)を(\d+)枚増やす$/))) return { op: 'addTerritory', n: +m[1] };
+    if ((m = s.match(/^(?:山札|デッキ)の(?:一番)?上から(\d+)枚をシールドに(?:置く|加える)$/))) return { op: 'addTerritory', n: +m[1] };
     if ((m = s.match(/^相手の(?:シールド|縄張り)を(\d+)枚(?:削る|割る|ブレイク)$/))) return { op: 'breakOpp', n: +m[1] };
     // 自分のシールドを手札に入れる（トリガーも起きる）
     if ((m = s.match(/^(?:自分の)?シールドを(\d+)枚手札に(?:加える|入れる)$/))) return { op: 'selfBreak', n: +m[1] };
@@ -237,6 +255,7 @@ function parseEffects(text, type, errors) {
             if ((mm = def.match(/^この試合(?:中)?(?:に|で)?(?:自分の)?(?:場に)?出た(?:タイプ)?「?(.+?)」?(?:カード|の人)?の(?:枚数|数)$/))) effects.xDef = { kind: 'played', match: mm[1], text: sentence };
             else if (/^このターンに使ったカードの枚数/.test(def)) effects.xDef = { kind: 'turn', text: sentence };
             else if (/^(?:今)?(?:お互いの|両方の)?場に(?:いる|出ている)人(?:全員)?の数$/.test(def)) effects.xDef = { kind: 'field', text: sentence };
+            else if (/^(?:選んだ|その)(?:人|フォロワー)の(?:今の)?体力$/.test(def)) effects.xDef = { kind: 'chosenHp', text: sentence };
             else errors.push(`「${sentence}」: X の数え方が読めない（「この試合で自分の場に出たタイプ〇〇の人の数」「このターンに使ったカードの枚数」「場にいる人の数」など）`);
             continue;
         }
