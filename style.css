@@ -304,3 +304,20 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .logline.now.opp { color: var(--hp); }
 /* ログのカード名 */
 .cardlink { background: none; border: none; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+
+/* 条件を満たしている手札: 場の突進の人と同じ黄色で光る（選んでいる最中の緑の枠が優先） */
+.hand .card.met:not(.targetable) { border-color: #e3a008 !important; box-shadow: 0 0 0 3px #e3a008, 0 0 14px 4px rgba(227, 160, 8, .55) !important; }
+/* 条件を満たした瞬間の「シャン」: ふくらんで、光の筋が走る */
+.art { overflow: hidden; }
+.hand .card.shine { animation: shan .9s ease-out; z-index: 5; }
+.hand .card.shine .art::after {
+  content: ''; position: absolute; inset: -20%;
+  background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, .95) 50%, transparent 65%);
+  animation: shan-sweep .9s ease-out forwards;
+}
+@keyframes shan {
+  0% { transform: translateY(0) scale(1); filter: brightness(1); }
+  30% { transform: translateY(-14px) scale(1.12); filter: brightness(1.5); }
+  100% { transform: translateY(-6px) scale(1); filter: brightness(1); }
+}
+@keyframes shan-sweep { from { transform: translateX(-90%); } to { transform: translateX(90%); } }

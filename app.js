@@ -23,7 +23,7 @@ const S = {
     queue: [], pumping: false,
     log: [], uidCard: {},
     resultHidden: false,
-    oppLines: [], pendingSummary: null, curSide: null,
+    oppLines: [], pendingSummary: null, curSide: null, metPrev: null, // metPrev: 前に描いたとき光っていた手札（開いた直後は光らせない）
 };
 
 // サーバーは無い。部屋の進行は link.js（ホストのブラウザ）がやる。合言葉で鍵が開くまでは何も始めない
@@ -298,6 +298,7 @@ function noteEvent(e, view) {
         case 'extraturn': line = { turn: true, text: `${W(e.side)}の追加ターン` }; break;
         case 'exile': line = `${W(e.side)}の手札から${R(e.id)}が除外された`; break;
         case 'addHand': line = `${W(e.side)}の手札に${R(e.id)}が加わった`; break;
+        case 'upgrade': line = null; break; // ログには出さない（手札で光るだけ）
         case 'toShield': line = `${W(e.side)}が手札を1枚シールドに置いた（シールド${e.count}枚）`; break;
         case 'summon': line = e.release ? `${W(e.side)}の捨て札から${R(e.unit.id)}が出た` : null; break;
         case 'attack': line = e.target === 'face'
@@ -453,6 +454,7 @@ async function playEvents(events, view, lines = []) {
             }
             case 'burn': toast(`手札がいっぱいで「${cardName(e.id)}」を捨てた`); break;
             case 'exile': toast(e.side === me ? `手札の「${cardName(e.id)}」が除外された` : `相手の手札の「${cardName(e.id)}」を除外した`); await sleep(300); break;
+            case 'upgrade': break; // 演出は描き直したあと手札の上で（シャン）
             case 'addHand': toast(e.side === me ? `「${cardName(e.id)}」が手札に加わった` : `相手の手札に「${cardName(e.id)}」が加わった`); await sleep(400); break;
             case 'toShield': toast(e.side === me ? 'シールドが1枚増えた' : '相手のシールドが1枚増えた'); await sleep(300); break;
         }
@@ -562,6 +564,7 @@ function render() {
     const hw = Math.floor(Math.min(78, (avail - 6 * (perRow - 1)) / perRow));
     hand.style.setProperty('--hw', hw + 'px');
     hand.style.maxWidth = '';
+    const metNow = new Set();
     P.hand.forEach((c, i) => {
         const e = cardFace(c.id, { cost: true, extraKw: c.kw || [] });
         e.dataset.hand = c.uid;
@@ -571,9 +574,21 @@ function render() {
         // 効果に X の入ったカードは、今使ったときの X を札に出す（このカード自身も数える）
         const xv = myTurn ? xNow(c.id) : null;
         if (xv != null) e.appendChild(el('div', 'xtag', `X=${xv}`));
+        // 条件で別のカードに変わるカードは、あと何体かを出す（例: 7/10）
+        const up = S.cards[c.id]?.upgrade;
+        if (up) e.appendChild(el('div', 'xtag', `${Math.min(P.entered || 0, up.n)}/${up.n}`));
+        // 条件を満たしている手札は黄色く光る（変わったカード、「Xが N 以上なら」を満たしたカード）
+        if (conditionMet(c)) { e.classList.add('met'); metNow.add(c.uid); }
         e.onclick = () => onHandTap(c);
         hand.appendChild(e);
     });
+    // 今まで光っていなかった札が光り始めたら、その札が「シャン」と光る
+    for (const uid of S.metPrev ? metNow : []) {
+        if (S.metPrev.has(uid)) continue;
+        const e = hand.querySelector(`[data-hand="${uid}"]`);
+        if (e) { e.classList.add('shine'); setTimeout(() => e.classList.remove('shine'), 1100); }
+    }
+    S.metPrev = metNow;
 
     // ターン終了
     const btn = $('#btnEnd');
@@ -786,6 +801,15 @@ function effectsHTML(c) {
 }
 
 /** X の入ったカードに、X の意味と今の値を添える */
+/** 手札のカードが条件を満たしているか（変わったカード、または「Xが N 以上なら」の一番小さい N に届いた） */
+function conditionMet(c) {
+    if (c.up) return true;
+    const mins = S.cards[c.id]?.xMins;
+    if (!mins || !mins.length) return false;
+    const x = xNow(c.id);
+    return x != null && x >= Math.min(...mins);
+}
+
 /** 今そのカードを使ったときの X。X を使わないカードは null */
 function xNow(id) {
     const c = S.cards[id], v = S.view;
@@ -826,6 +850,7 @@ function showDetail(id, { unit = null, action = null, why = null, onClose = null
           <div class="meta">コスト ${c.cost} ・ ${stats}</div>
           <div class="fx">${effectsHTML(c) || '<span class="meta">効果なし</span>'}</div>
           ${xNote(c)}
+          ${c.upgrade && S.view ? `<div class="meta">この試合で自分の場に出た人: 今 ${S.view.players[S.view.me].entered || 0}/${c.upgrade.n}体（${esc(cardName(c.upgrade.to))}になるまで）</div>` : ''}
           ${c.quote ? `<div class="quote">「${esc(c.quote)}」</div>` : ''}
         </div>
       </div>

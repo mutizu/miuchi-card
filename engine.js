@@ -394,6 +394,7 @@ function runAction(s, ctx, a) {
                 p.grave.splice(p.grave.indexOf(id), 1);
                 const u = makeUnit(s, ctx.side, id);
                 p.field.push(u);
+                p.entered = (p.entered || 0) + 1;
                 (ctx.summoned = ctx.summoned || []).push(u);
                 emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, release: true });
                 break;
@@ -409,6 +410,7 @@ function runAction(s, ctx, a) {
                     const u = makeUnit(s, ctx.side, a.tokenId);
                     u.token = true; // 効果で出した人は、デッキのカードの写しでも、倒れたら消える
                     p.field.push(u);
+                    p.entered = (p.entered || 0) + 1;
                     (ctx.summoned = ctx.summoned || []).push(u);
                     emit(s, { t: 'summon', side: ctx.side, unit: { ...u } });
                 }
@@ -522,6 +524,7 @@ function playCard(s, pi, card, target, free, choice = null) {
         const u = makeUnit(s, pi, card.id, card.uid);
         for (const k of card.kw || []) if (!hasKw(u, k)) u.kw.push(k); // 手札で付いた能力
         p.field.push(u);
+        p.entered = (p.entered || 0) + 1; // この試合で自分の場に出た人の数（写しも含む）
         emit(s, { t: 'play', side: pi, id: card.id, uid: card.uid, free: !!free, unit: { ...u } });
         runTiming(s, u, '登場時', target, choice);
     } else {
@@ -594,8 +597,27 @@ function dropStalePending(s) {
 
 function apply(s, pi, action) {
     const r = applyInner(s, pi, action);
+    if (r.ok) applyUpgrades(s);
     dropStalePending(s);
     return r;
+}
+
+/** 手札のカードが条件を満たしたら、別のカードに変える（例: 自分の場に出た人が10体以上で「超〜」に） */
+function applyUpgrades(s) {
+    s.players.forEach((p, pi) => {
+        for (const c of p.hand) {
+            const d = def(s, c.id);
+            if (!d.upgrade || !d.upgrade.toId) continue;
+            if (d.upgrade.kind === 'myEntered' && (p.entered || 0) >= d.upgrade.n) {
+                const from = c.id;
+                c.id = d.upgrade.toId;
+                c.up = true; // 条件を満たして変わった（画面で光らせる）
+                // デッキのカードがデッキ外のカードに変わったら、枚数の点検用に数えておく
+                if (d.inDeck && !def(s, c.id).inDeck) p.created = (p.created || 0) - 1;
+                emit(s, { t: 'upgrade', side: pi, uid: c.uid, id: c.id, from, secret: true });
+            }
+        }
+    });
 }
 
 function applyInner(s, pi, action) {
@@ -695,9 +717,9 @@ function viewFor(s, me) {
             deck: p.deck.length,
             grave: p.grave.slice(),
             exile: (p.exile || []).slice(),
-            hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id, kw: c.kw || [] })) : p.hand.length,
+            hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id, kw: c.kw || [], up: !!c.up })) : p.hand.length,
             field: p.field.map(u => unitView(u, s)),
-            mana: p.mana, maxMana: p.maxMana, played: p.played || 0,
+            mana: p.mana, maxMana: p.maxMana, played: p.played || 0, entered: p.entered || 0,
         })),
         pending: null,
         hints: null,
@@ -761,7 +783,7 @@ function modeHints(s, me, card, free) {
 function eventsFor(events, me) {
     return events.map(e => {
         if (e.secret && e.side !== me) {
-            const { id, uid, ...rest } = e;
+            const { id, uid, from, ...rest } = e;
             return rest;
         }
         return e;

@@ -153,6 +153,11 @@ function parseEffects(text, type, errors) {
     for (const sentence of sentences) {
         let body = norm(sentence);
         let name = null, timing = null, m;
+        // 「この試合で自分の場に出た人がN体以上なら「〇〇」になる」… 手札にあるうちに別のカードに変わる（効果ではない）
+        if ((m = body.match(/^この試合(?:中)?(?:に|で)?自分の場に出た人が(\d+)体以上(?:の時|のとき|なら)?(?:これは)?「(.+?)」になる$/))) {
+            effects.upgrade = { kind: 'myEntered', n: +m[1], to: m[2], text: sentence };
+            continue;
+        }
         // 「X＝〜」は X の数え方の決まり（効果ではない）
         if ((m = body.replace(/Ｘ/g, 'X').match(/^X\s*[=＝:]\s*(.+)$/))) {
             const def = m[1].trim();
@@ -253,6 +258,7 @@ function buildCards(csvText, hasImage = () => true) {
         if (type === '人' && def.hp <= 0) errors.push('人の体力は1以上');
         def.effects = parseEffects(def.effectText, type, errors);
         def.xDef = def.effects.xDef || null;
+        def.upgrade = def.effects.upgrade || null;
 
         // 選ぶ対象は1枚に1種類まで（2種類あると、どれを何に使うか画面で伝えられない）。
         // 同じ言い回しを2回書いたら同じ人に効く（「自分の人1体を+0/+3、自分の人1体に守護を与える」）
@@ -284,6 +290,15 @@ function buildCards(csvText, hasImage = () => true) {
     const byName = {};
     for (const c of Object.values(cards)) {
         if (!byName[c.name] || !c.inDeck) byName[c.name] = c.id;
+    }
+    // 「〇〇」になる、の名前を id に結びつける
+    for (const c of Object.values(cards)) {
+        if (!c.upgrade) continue;
+        const uid = cards[c.upgrade.to] ? c.upgrade.to : byName[c.upgrade.to];
+        if (!uid) {
+            const p = problems.find(p => p.id === c.id) || (problems.push({ id: c.id, name: c.name, line: c.line, errors: [] }), problems[problems.length - 1]);
+            p.errors.push(`変わる先「${c.upgrade.to}」が cards.csv に無い`);
+        } else c.upgrade.toId = uid;
     }
     for (const c of Object.values(cards)) {
         for (const e of c.effects) for (const a0 of (e.modes ? e.modes.flatMap(md => md.actions) : e.actions)) {
@@ -336,10 +351,12 @@ function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(
     for (const c of Object.values(cards)) {
         out[c.id] = {
             id: c.id, name: c.name, type: c.type, cost: c.cost, atk: c.atk, hp: c.hp,
-            keywords: c.keywords, effects: [...(c.xDef ? [{ name: null, text: c.xDef.text }] : []), ...c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') }))],
+            keywords: c.keywords, effects: [...(c.xDef ? [{ name: null, text: c.xDef.text }] : []), ...c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') })), ...(c.upgrade ? [{ name: null, text: c.upgrade.text }] : [])],
             quote: c.quote, image: c.image ? imageUrl(c.image) : null,
             inDeck: c.inDeck, target: c.target ? c.target.phrase : null, targetCount: c.target ? (c.target.n || 1) : 0,
             xDef: c.xDef ? { kind: c.xDef.kind, match: c.xDef.match || null } : null,
+            upgrade: c.upgrade && c.upgrade.toId ? { n: c.upgrade.n, to: c.upgrade.toId } : null,
+            xMins: c.effects.flatMap(e => (e.modes ? e.modes.flatMap(md => md.actions) : e.actions)).filter(a => a.op === 'ifX').map(a => a.min),
             modes: c.modes ? c.modes.map(md => ({ text: md.text, target: md.target ? md.target.phrase : null, targetCount: md.target ? (md.target.n || 1) : 0 })) : null,
         };
     }

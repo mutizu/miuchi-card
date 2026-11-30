@@ -208,6 +208,7 @@
                     if (d.give && ctx.cards.cards[d.give]) p.hand.push({ uid: g.seq++, id: d.give });
                     if (d.territoryTop && ctx.cards.cards[d.territoryTop]) p.territory.unshift(d.territoryTop);
                     if (d.mana) { p.mana = d.mana; p.maxMana = Math.max(p.maxMana, d.mana); }
+                    if (d.entered != null) p.entered = d.entered;
                     g.events = [];
                     if (d.breakSelf) E.breakTerritory(g, 0, d.breakSelf, 'dev');
                     sendState(g.events);
