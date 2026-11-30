@@ -143,7 +143,8 @@ function parseAction(raw) {
     if ((m = s.match(/^それ(?:は|に)「?(.+?)」?を(?:持つ|与える)$/)) && kwList(m[1])) return { op: 'grantLast', kws: kwList(m[1]) };
     if (/^手札(?:から|の)1枚をシールドに置く$/.test(s)) return { op: 'handToShield', sel: { side: 'me', mode: 'handChoose', phrase: '手札の1枚' } };
     // リリースN … 自分の捨て札から、コストN以下の人を1体出す（コストの大きいものから。同じならランダム）
-    if ((m = s.match(/^リリース(\d+)(?:を1回(?:行う)?)?$/))) return { op: 'release', n: +m[1] };
+    // 「リアニメイトN」も同じ
+    if ((m = s.match(/^(?:リリース|リアニメイト)(\d+)(?:を[1一]回(?:行う)?)?$/))) return { op: 'release', n: +m[1] };
     if ((m = s.match(/^「(.+?)」を(?:(\d+)体)?(?:場に)?出す$/)) || (m = s.match(/^「(.+?)」(\d+)体を(?:場に)?出す$/))) return { op: 'summon', token: m[1], n: m[2] ? +m[2] : 1 };
     if ((m = s.match(/^(?:シールド|縄張り)を(\d+)枚増やす$/))) return { op: 'addTerritory', n: +m[1] };
     if ((m = s.match(/^相手の(?:シールド|縄張り)を(\d+)枚(?:削る|割る|ブレイク)$/))) return { op: 'breakOpp', n: +m[1] };
@@ -161,7 +162,7 @@ function parseAction(raw) {
     if ((m = rest.match(/^を破壊$/))) return { op: 'destroy', sel };
     if ((m = rest.match(/^を消滅(?:させる)?$/))) return { op: 'vanish', sel }; // ラストワードは起きず、捨て札にも行かない
     if ((m = rest.match(/^を手札に戻す$/))) return { op: 'bounce', sel };
-    if ((m = rest.match(/^を([+-]\d+)\/([+-]\d+)$/))) return { op: 'buff', sel, atk: +m[1], hp: +m[2] };
+    if ((m = rest.match(/^(?:を|は|に)?([+-]\d+)\/([+-]\d+)$/))) return { op: 'buff', sel, atk: +m[1], hp: +m[2] }; // 「それは+1/+1する」も
     if ((m = rest.match(/^の体力を(\d+)回復$/))) return { op: 'heal', sel, n: +m[1] };
     if (/^は次のターン攻撃できない$/.test(rest) || /^を攻撃不能にする$/.test(rest)) return { op: 'stun', sel };
     if ((m = rest.match(/^に「?(.+?)」?を与える$/)) && kwList(m[1])) return { op: 'grant', sel, kws: kwList(m[1]) };
