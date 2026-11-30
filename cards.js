@@ -47,7 +47,8 @@ const SELECTORS = [
     ['全ての人', { side: 'any', mode: 'all' }],
     ['人1体', { side: 'any', mode: 'choose' }],
     ['この人', { side: 'me', mode: 'self' }],
-    ['出した人', { side: 'me', mode: 'summoned' }], // 同じ効果の中で「〜を出す」で出した人
+    ['出した人', { side: 'me', mode: 'summoned' }], // 同じカードの効果の中で、直前に「〜を出す」で出した人
+    ['それ', { side: 'me', mode: 'summoned' }],
 ].sort((a, b) => b[0].length - a[0].length);
 
 // ------------------------------------------------------------
@@ -109,6 +110,13 @@ function parseSelector(str) {
     return null;
 }
 
+/** 「突進・必殺」→ ['突進', '必殺']。全部キーワードでなければ null */
+function kwList(str) {
+    const list = str.split('・').map(k => k.replace(/^「|」$/g, '').trim()).filter(Boolean);
+    return list.length && list.every(k => KEYWORDS.includes(k)) ? list : null;
+}
+const KW_RE = () => KEYWORDS.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+
 function parseAction(raw) {
     // 末尾の（かっこ書き）は説明として読み飛ばす
     // 頭の「〜なので」は理由（ネタ）として読み飛ばす（カードの文には出る）
@@ -131,11 +139,11 @@ function parseAction(raw) {
     if ((m = s.match(/^カードを(\d+)枚引く$/))) return { op: 'draw', n: +m[1] };
     if ((m = s.match(/^(?:手札に)?「(.+?)」を(?:(\d+)枚)?手札に加える$/)) || (m = s.match(/^手札に「(.+?)」を?(?:(\d+)枚)?加える$/))) return { op: 'addHand', token: m[1], n: m[2] ? +m[2] : 1 };
     // 「それは突進を持つ」… 同じ効果の中で手札に加えたカード・出した人に、能力を付ける
-    if ((m = s.match(/^それ(?:は|に)「?(.+?)」?を(?:持つ|与える)$/)) && KEYWORDS.includes(m[1])) return { op: 'grantLast', kw: m[1] };
+    if ((m = s.match(/^それ(?:は|に)「?(.+?)」?を(?:持つ|与える)$/)) && kwList(m[1])) return { op: 'grantLast', kws: kwList(m[1]) };
     if (/^手札(?:から|の)1枚をシールドに置く$/.test(s)) return { op: 'handToShield', sel: { side: 'me', mode: 'handChoose', phrase: '手札の1枚' } };
     // リリースN … 自分の捨て札から、コストN以下の人を1体出す（コストの大きいものから。同じならランダム）
     if ((m = s.match(/^リリース(\d+)(?:を1回(?:行う)?)?$/))) return { op: 'release', n: +m[1] };
-    if ((m = s.match(/^「(.+?)」を(?:(\d+)体)?出す$/))) return { op: 'summon', token: m[1], n: m[2] ? +m[2] : 1 };
+    if ((m = s.match(/^「(.+?)」を(?:(\d+)体)?(?:場に)?出す$/)) || (m = s.match(/^「(.+?)」(\d+)体を(?:場に)?出す$/))) return { op: 'summon', token: m[1], n: m[2] ? +m[2] : 1 };
     if ((m = s.match(/^(?:シールド|縄張り)を(\d+)枚増やす$/))) return { op: 'addTerritory', n: +m[1] };
     if ((m = s.match(/^相手の(?:シールド|縄張り)を(\d+)枚(?:削る|割る|ブレイク)$/))) return { op: 'breakOpp', n: +m[1] };
     if ((m = s.match(/^マナを(\d+)増やす$/))) return { op: 'mana', n: +m[1] };
@@ -154,15 +162,62 @@ function parseAction(raw) {
     if ((m = rest.match(/^を([+-]\d+)\/([+-]\d+)$/))) return { op: 'buff', sel, atk: +m[1], hp: +m[2] };
     if ((m = rest.match(/^の体力を(\d+)回復$/))) return { op: 'heal', sel, n: +m[1] };
     if (/^は次のターン攻撃できない$/.test(rest) || /^を攻撃不能にする$/.test(rest)) return { op: 'stun', sel };
-    if ((m = rest.match(/^に「?(.+?)」?を与える$/)) && KEYWORDS.includes(m[1])) return { op: 'grant', sel, kw: m[1] };
+    if ((m = rest.match(/^に「?(.+?)」?を与える$/)) && kwList(m[1])) return { op: 'grant', sel, kws: kwList(m[1]) };
     return null;
 }
 
-/** 効果欄 → [{ name, timing, actions, text }]。errors に読めなかった所を積む */
+/** 効果欄 → [{ name, timing, actions, text }]。errors に読めなかった所を積む
+ *  - 「。」で文を分ける（「．」「，」で打っても「。」「、」と同じ）。人の効果でタイミングの無い文は、前の文と同じタイミング
+ *  - 「それ」は同じカードの効果の中で、直前に出した人・手札に加えたカード（文をまたいでも届く）
+ *  - 選択は「選択」の次に（1）（2）…と書く（1行ずつでも続けてもいい）。選択はカードの最後に書く。
+ *    前の書き方「選択：A または B」も読める */
 function parseEffects(text, type, errors) {
     const effects = [];
-    const sentences = String(text ?? '').split(/[。\n]/).map(s => s.trim()).filter(Boolean);
+    const src = String(text ?? '').replace(/．/g, '。').replace(/，/g, '、');
+    const sentences = src.split(/[。\n]/).map(s => s.trim()).filter(Boolean);
+    let lastTiming = null;
+    let block = null; // 番号付きの選択を組み立て中 { name, timing, head, modes: [{ parts }] }
+
+    const parseActions = (str, timing) => {
+        // 「突進、必殺を与える」の読点はキーワードのつなぎ（「突進・必殺」と同じ）
+        const kw = KW_RE();
+        str = str.replace(new RegExp(`(${kw})[、,](?=(?:${kw})(?:[、,]|を(?:与える|持つ)))`, 'g'), '$1・');
+        const actions = [];
+        for (const part of str.split(/[、,]/).map(s => s.trim()).filter(Boolean)) {
+            const a = parseAction(part);
+            if (!a) { errors.push(`「${part}」が読めない（言い回しは カードの書き方.md を見てね）`); continue; }
+            if (a.sel && a.sel.mode === 'self' && type === '術') { errors.push(`「${part}」: 術に「この人」は使えない`); continue; }
+            if (a.sel && a.sel.mode === 'choose' && type === '人' && timing !== '登場時') {
+                errors.push(`「${part}」: 選ぶ対象（〜1体）は登場時だけ。${timing}なら「ランダムな相手の人1体」などにしてね`);
+                continue;
+            }
+            actions.push(a);
+        }
+        return actions;
+    };
+    const addModeText = str => {
+        // 「（1）A（2）B」と1行に続けて書いても分ける
+        for (const piece of str.split(/(?=[（(]\d+[)）])/)) {
+            const m = piece.match(/^[（(]\d+[)）]\s*([\s\S]*)$/);
+            if (m) block.modes.push({ parts: m[1].trim() ? [m[1].trim()] : [] });
+            else if (piece.trim()) {
+                if (!block.modes.length) block.modes.push({ parts: [] });
+                block.modes[block.modes.length - 1].parts.push(piece.trim());
+            }
+        }
+    };
+    const closeBlock = () => {
+        if (!block) return;
+        const b = block; block = null;
+        if (b.modes.length < 2) { errors.push(`「${b.head}」: 選択は（1）（2）のように2つ以上書く`); return; }
+        const modes = b.modes.map(md => ({ text: md.parts.join('。'), actions: parseActions(md.parts.join('、'), b.timing) }));
+        if (modes.some(md => !md.actions.length)) return;
+        const shown = [b.head, ...modes.map((md, i) => `（${i + 1}）${md.text}`)].join('\n');
+        effects.push({ name: b.name, timing: b.timing || '使用時', actions: [], modes, text: shown });
+    };
+
     for (const sentence of sentences) {
+        if (block) { addModeText(norm(sentence)); continue; }
         let body = norm(sentence);
         let name = null, timing = null, m;
         // 「この試合で自分の場に出た人がN体以上なら「〇〇」になる」… 手札にあるうちに別のカードに変わる（効果ではない）
@@ -184,6 +239,9 @@ function parseEffects(text, type, errors) {
         if ((m = body.match(/^([^:]+?):\s*/)) && TIMINGS.includes(m[1])) { timing = m[1]; body = body.slice(m[0].length); }
         if (timing === 'ラストワード') timing = '退場時';
         if ((m = body.match(/^使用時:\s*/))) { body = body.slice(m[0].length); }
+        const written = !!(name || timing); // 技名かタイミングを書いた文は、新しい効果の始まり
+        // 人の効果でタイミングの無い文は、前の文の続き（「登場時：〜を出す。それに突進を与える」）
+        if (type === '人' && !timing && lastTiming) timing = lastTiming;
 
         if (type === '人' && !timing) {
             errors.push(`「${sentence}」: 人の効果には「登場時：」「ラストワード：」などのタイミングが要る`);
@@ -193,32 +251,36 @@ function parseEffects(text, type, errors) {
             errors.push(`「${sentence}」: 術にはタイミングを書かない（使ったときにすぐ発動する）`);
             continue;
         }
-        const parseActions = str => {
-            const actions = [];
-            for (const part of str.split(/[、,]/).map(s => s.trim()).filter(Boolean)) {
-                const a = parseAction(part);
-                if (!a) { errors.push(`「${part}」が読めない（言い回しは カードの書き方.md を見てね）`); continue; }
-                if (a.sel && a.sel.mode === 'self' && type === '術') { errors.push(`「${part}」: 術に「この人」は使えない`); continue; }
-                if (a.sel && a.sel.mode === 'choose' && type === '人' && timing !== '登場時') {
-                    errors.push(`「${part}」: 選ぶ対象（〜1体）は登場時だけ。${timing}なら「ランダムな相手の人1体」などにしてね`);
-                    continue;
-                }
-                actions.push(a);
+        if (timing) lastTiming = timing;
+        if ((m = body.match(/^選択:?\s*([\s\S]*)$/))) {
+            const rest = m[1].trim();
+            if (/または/.test(rest)) {
+                // 前の書き方: 選択：A または B
+                const texts = rest.split(/\s*または\s*/).map(s => s.trim()).filter(Boolean);
+                if (texts.length < 2) { errors.push(`「${sentence}」: 選択は（1）（2）のように2つ以上書く`); continue; }
+                const modes = texts.map(t => ({ text: t, actions: parseActions(t, timing) }));
+                if (modes.some(md => !md.actions.length)) continue;
+                effects.push({ name, timing: timing || '使用時', actions: [], modes, text: sentence });
+                continue;
             }
-            return actions;
-        };
-        // 選択：A または B … 使うときにどれか1つを選ぶ
-        if ((m = body.match(/^選択:\s*/))) {
-            const texts = body.slice(m[0].length).split(/\s*または\s*/).map(s => s.trim()).filter(Boolean);
-            if (texts.length < 2) { errors.push(`「${sentence}」: 選択は「A または B」のように2つ以上書く`); continue; }
-            const modes = texts.map(t => ({ text: t, actions: parseActions(t) }));
-            if (modes.some(md => !md.actions.length)) continue;
-            effects.push({ name, timing: timing || '使用時', actions: [], modes, text: sentence });
+            // 選択（1）〜（2）〜 … ここから最後までが選び方
+            const head = sentence.replace(/[（(]\d+[)）][\s\S]*$/, '').replace(/[:：]\s*$/, '').trim() || '選択';
+            block = { name, timing, head, modes: [] };
+            if (rest) addModeText(rest);
             continue;
         }
-        const actions = parseActions(body);
-        if (actions.length) effects.push({ name, timing: timing || '使用時', actions, text: sentence });
+        const actions = parseActions(body, timing);
+        if (!actions.length) continue;
+        // 技名もタイミングも書いていない文は、前の効果の続きとして1つにまとめる（カードでも1行で「〜。〜」と出る）
+        const prev = effects[effects.length - 1];
+        if (!written && prev && !prev.modes && prev.timing === (timing || '使用時')) {
+            prev.actions.push(...actions);
+            prev.text += '。' + sentence;
+            continue;
+        }
+        effects.push({ name, timing: timing || '使用時', actions, text: sentence });
     }
+    closeBlock();
     return effects;
 }
 
@@ -369,8 +431,8 @@ function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(
             keywords: c.keywords, tribes: c.tribes || [], effects: [...(c.xDef ? [{ name: null, text: c.xDef.text }] : []), ...c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') })), ...(c.upgrade ? [{ name: null, text: c.upgrade.text }] : [])],
             quote: c.quote, image: c.image ? imageUrl(c.image) : null,
             inDeck: c.inDeck, target: c.target ? c.target.phrase : null, targetCount: c.target ? (c.target.n || 1) : 0,
-            xDef: c.xDef ? { kind: c.xDef.kind, match: c.xDef.match || null } : null,
-            upgrade: c.upgrade && c.upgrade.toId ? { n: c.upgrade.n, to: c.upgrade.toId } : null,
+            xDef: c.xDef ? { kind: c.xDef.kind, match: c.xDef.match || null, text: c.xDef.text } : null,
+            upgrade: c.upgrade && c.upgrade.toId ? { n: c.upgrade.n, to: c.upgrade.toId, text: c.upgrade.text } : null,
             xMins: c.effects.flatMap(e => (e.modes ? e.modes.flatMap(md => md.actions) : e.actions)).filter(a => a.op === 'ifX').map(a => a.min),
             modes: c.modes ? c.modes.map(md => ({ text: md.text, target: md.target ? md.target.phrase : null, targetCount: md.target ? (md.target.n || 1) : 0 })) : null,
         };

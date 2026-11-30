@@ -332,11 +332,15 @@ function damage(s, u, n, src) {
     emit(s, { t: 'damage', uid: u.uid, n, hp: hpLeft(u), src });
 }
 
+const CREATES = new Set(['summon', 'addHand', 'reviveSelf', 'release']);
+
 function runEffect(s, ctx, eff) {
     ctx = { ...ctx, summoned: [], added: [] }; // 「出した人」「それ」はその効果の中で出した人・加えたカードだけ
     emit(s, { t: 'effect', side: ctx.side, id: ctx.cardId, uid: ctx.selfUid, name: eff.name, timing: eff.timing });
     const actions = eff.modes ? (eff.modes[ctx.choice] || eff.modes[0]).actions : eff.actions;
     for (const a of actions) {
+        // 「それ」は直前に出した人・加えたカード。新しく出す・加える効果が来たら、前のぶんは忘れる
+        if (CREATES.has(a.op === 'ifX' ? a.inner.op : a.op)) { ctx.summoned.length = 0; ctx.added.length = 0; }
         // 「〜をN回」「〜をX回」。X はこのターンに使ったカードの枚数（使ったそのカードも含む）
         const times = a.repeat === 'X' ? xValue(s, ctx) : (a.repeat || 1);
         for (let r = 0; r < times; r++) runAction(s, ctx, a);
@@ -404,8 +408,10 @@ function runAction(s, ctx, a) {
                 break;
             case 'grantLast':
                 // 「それは〇〇を持つ」: この効果で手札に加えたカードと、出した人に
-                for (const c of ctx.added || []) { c.kw = [...(c.kw || []), a.kw]; emit(s, { t: 'grantHand', side: ctx.side, uid: c.uid, kw: a.kw }); }
-                for (const u of ctx.summoned || []) if (findUnit(s, u.uid) && !hasKw(u, a.kw)) { u.kw.push(a.kw); emit(s, { t: 'grant', uid: u.uid, kw: a.kw }); }
+                for (const kw of a.kws || [a.kw]) {
+                    for (const c of ctx.added || []) { c.kw = [...(c.kw || []), kw]; emit(s, { t: 'grantHand', side: ctx.side, uid: c.uid, kw }); }
+                    for (const u of ctx.summoned || []) if (findUnit(s, u.uid) && !hasKw(u, kw)) { u.kw.push(kw); emit(s, { t: 'grant', uid: u.uid, kw }); }
+                }
                 break;
             case 'handToShield': {
                 // 選んだ手札を、裏向きでシールドに足す（相手には何を置いたか見えない）
@@ -486,8 +492,10 @@ function runAction(s, ctx, a) {
                             break;
                         }
                         case 'grant':
-                            if (!hasKw(u, a.kw)) u.kw.push(a.kw);
-                            emit(s, { t: 'grant', uid: u.uid, kw: a.kw });
+                            for (const kw of a.kws || [a.kw]) {
+                                if (!hasKw(u, kw)) u.kw.push(kw);
+                                emit(s, { t: 'grant', uid: u.uid, kw });
+                            }
                             break;
                         case 'bounce': {
                             const owner = s.players[u.owner];

@@ -196,6 +196,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .detail .meta { color: var(--sub); font-size: 13px; }
 .detail .fx { font-size: 14px; line-height: 1.55; }
 .detail .fx b { font-weight: 800; }
+.fx .now { color: var(--accent); font-weight: 700; margin-left: 2px; } /* 試合中の今の X・進み具合 */
 .detail .quote { color: var(--sub); font-size: 13px; }
 .kwhelp { font-size: 13px; line-height: 1.5; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; }
 .kwhelp b { margin-right: 6px; }

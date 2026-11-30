@@ -23,7 +23,7 @@ const S = {
     queue: [], pumping: false,
     log: [], uidCard: {},
     resultHidden: false,
-    oppLines: [], pendingSummary: null, curSide: null, metPrev: null, // metPrev: 前に描いたとき光っていた手札（開いた直後は光らせない）
+    metPrev: null, // metPrev: 前に描いたとき光っていた手札（開いた直後は光らせない）
 };
 
 // サーバーは無い。部屋の進行は link.js（ホストのブラウザ）がやる。合言葉で鍵が開くまでは何も始めない
@@ -247,7 +247,7 @@ async function pump() {
         while (S.queue.length) {
             const msg = S.queue.shift();
             const fresh = !S.view || msg.events.some(e => e.t === 'start');
-            if (fresh) { S.log = []; S.resultHidden = false; S.oppLines = []; S.pendingSummary = null; S.curSide = null; closeSheet(); }
+            if (fresh) { S.log = []; S.resultHidden = false; closeSheet(); }
             // たまっているとき（つなぎ直し直後など）は演出を飛ばす
             const animate = !fresh && S.queue.length < 3 && !document.hidden;
             const lines = msg.events.map(e => noteEvent(e, msg.view));
@@ -255,13 +255,6 @@ async function pump() {
             $('#logLine').classList.remove('now');
             S.view = msg.view;
             render();
-            // 自分のターンが来たら、相手がそのターンにしたことをまとめて見せる
-            const v = S.view;
-            if (S.pendingSummary && (v.winner !== null || fresh)) S.pendingSummary = null;
-            if (S.pendingSummary && !S.sheetKind && !S.sel && !(v.pending && v.pending.type === 'tobidasu')) {
-                showTurnSummary(S.pendingSummary, v.players[1 - v.me].name);
-                S.pendingSummary = null;
-            }
             if (fresh && msg.events.some(e => e.t === 'start')) {
                 const me = msg.view.me;
                 await banner(msg.view.first === me ? 'あなたが先攻' : 'あなたは後攻（おまけ付き）', 'mine', 1100);
@@ -317,12 +310,6 @@ function noteEvent(e, view) {
         case 'deckempty': line = `${W(e.side)}の山札が空。代わりにシールドから引く`; break;
         case 'end': line = resultText(e.winner, e.reason, me).title; break;
     }
-    // 相手のターンにあったことを集めておき、自分のターンが来たらまとめて見せる
-    if (e.t === 'turn' || e.t === 'extraturn') {
-        if (e.side === me) { if (S.oppLines.length) S.pendingSummary = S.oppLines.slice(); S.oppLines = []; }
-        else if (S.curSide !== e.side) S.oppLines = [];
-        S.curSide = e.side;
-    } else if (line && S.curSide !== me && e.t !== 'end') S.oppLines.push(line);
     if (line) {
         S.log.push(line);
         if (S.log.length > 200) S.log.shift();
@@ -806,8 +793,16 @@ $('#btnMenu').onclick = () => {
 // ============================================================
 
 function effectsHTML(c) {
-    const parts = c.effects.map(e => `<div>${e.name ? `<b>【${esc(e.name)}】</b>` : ''}${fxText(e.text, c.id)}</div>`);
+    const parts = c.effects.map(e => `<div>${e.name ? `<b>【${esc(e.name)}】</b>` : ''}${fxText(e.text, c.id).replace(/\n/g, '<br>')}${nowNote(c, e.text)}</div>`);
     return parts.join('');
+}
+/** 試合中なら、X の決まりの文と「〜ならこれは〇〇になる」の文の後ろに今の値を添える（文の中だけで見せる） */
+function nowNote(c, text) {
+    const v = S.view;
+    if (!v || v.winner !== null || $('#game').classList.contains('hidden')) return '';
+    if (c.xDef && text === c.xDef.text) { const x = xNow(c.id); return x == null ? '' : `<span class="now">（今 X=${x}）</span>`; }
+    if (c.upgrade && text === c.upgrade.text) return `<span class="now">（今 ${Math.min(v.players[v.me].entered || 0, c.upgrade.n)}/${c.upgrade.n}体）</span>`;
+    return '';
 }
 /** 効果の文。「名前」がカードの名前なら、押すとそのカードを見られるボタンにする（そのカード自身はしない） */
 function fxText(text, selfId) {
@@ -842,19 +837,22 @@ function xNow(id) {
     if (c.xDef && c.xDef.kind === 'field') return v.players.reduce((n, p) => n + p.field.length, 0); // 今両方の場にいる人の数
     return (v.players[v.me].played || 0) + 1;
 }
-function xNote(c) {
-    if (!c.effects.some(e => /X/.test(e.text))) return '';
-    const v = S.view;
-    const x = xNow(c.id);
-    const now = v && v.hints && x != null ? `（今使うと X=${x}）` : '';
-    if (c.xDef && c.xDef.kind === 'played') return `<div class="meta">X＝この試合で自分の場に出たタイプ${esc(c.xDef.match)}の人の数（効果で出た人も数える）${now}</div>`;
-    if (c.xDef && c.xDef.kind === 'field') return `<div class="meta">X＝今両方の場にいる人の数${now}</div>`;
-    return `<div class="meta">X＝このターンに使ったカードの枚数（これも含む）${now}</div>`;
+// 効果の文に出てくる言葉の説明（キーワードではないもの）
+const TERM_HELP = [
+    ['リリース', '（リリース2なら）自分の捨て札から、コストが2以下の人を1体場に出す。コストの大きい人から選ばれる（同じならランダム）。出しても登場時は起きない'],
+    ['ラストワード', 'この人が倒れたときに起きる'],
+    ['除外', '捨て札にも行かずに、その試合から消える（消えたカードは両方に見える）'],
+    ['それ', '「それに」「それは」の「それ」は、直前に場に出した人・手札に加えたカード'],
+    ['削る', '相手のシールドを削ると、そのカードは相手の手札に入る（トリガーも起きる）'],
+];
+function termsIn(c) {
+    const all = c.effects.map(e => e.text).join('\n');
+    return TERM_HELP.filter(([t]) => (t === 'それ' ? /それ[にはを]/.test(all) : all.includes(t)));
 }
 
-function kwHelpHTML(kws) {
-    if (!kws.length) return '';
-    return `<div class="kwhelp">${kws.map(k => `<div><b>${esc(k)}</b>${esc(S.kwHelp[k] || '')}</div>`).join('')}</div>`;
+function kwHelpHTML(kws, terms = []) {
+    if (!kws.length && !terms.length) return '';
+    return `<div class="kwhelp">${kws.map(k => `<div><b>${esc(k)}</b>${esc(S.kwHelp[k] || '')}</div>`).join('')}${terms.map(([t, h]) => `<div><b>${esc(t)}</b>${esc(h)}</div>`).join('')}</div>`;
 }
 
 function showDetail(id, { unit = null, action = null, why = null, onClose = null, extraKw = [], costUp = 0 } = {}) {
@@ -871,12 +869,10 @@ function showDetail(id, { unit = null, action = null, why = null, onClose = null
           <div class="title">${esc(c.name)}</div>
           <div class="meta">コスト ${costUp ? `${c.cost + costUp}（元は${c.cost}）` : c.cost} ・ ${stats}${(c.tribes || []).length ? ` ・ タイプ ${esc(c.tribes.join('・'))}` : ''}</div>
           <div class="fx">${effectsHTML(c) || '<span class="meta">効果なし</span>'}</div>
-          ${xNote(c)}
-          ${c.upgrade && S.view ? `<div class="meta">この試合で自分の場に出た人: 今 ${S.view.players[S.view.me].entered || 0}/${c.upgrade.n}体（${esc(cardName(c.upgrade.to))}になるまで）</div>` : ''}
           ${c.quote ? `<div class="quote">「${esc(c.quote)}」</div>` : ''}
         </div>
       </div>
-      ${kwHelpHTML(kws)}
+      ${kwHelpHTML(kws, termsIn(c))}
       ${unit ? `<div class="why">${canText(unit)}</div>` : ''}
       ${why ? `<div class="why">${esc(why)}</div>` : ''}
       <div class="row">
@@ -935,7 +931,7 @@ function showModes(cardId, modes, onPick, onCancel = closeSheet) {
     const c = S.cards[cardId];
     S.sheetKind = 'modes';
     openSheet(`<h2>「${esc(c.name)}」どっちにする？</h2>
-      ${c.modes.map((m, i) => `<button class="btn mode" data-i="${i}" ${modes[i].ok ? '' : 'disabled'}>${esc(m.text)}${modes[i].ok ? '' : '<small>（今は使えない）</small>'}</button>`).join('')}
+      ${c.modes.map((m, i) => `<button class="btn mode" data-i="${i}" ${modes[i].ok ? '' : 'disabled'}>（${i + 1}）${esc(m.text)}${modes[i].ok ? '' : '<small>（今は使えない）</small>'}</button>`).join('')}
       <button class="btn ghost" data-a="cancel">やめる</button>`, b => {
         b.querySelectorAll('[data-i]').forEach(btn => btn.onclick = () => { closeSheet(); onPick(+btn.dataset.i); });
         b.querySelector('[data-a=cancel]').onclick = () => { closeSheet(); if (onCancel !== closeSheet) onCancel(); };
@@ -984,17 +980,6 @@ function showLog() {
     });
 }
 
-/** 相手のターンにあったこと（自分のターンの始めに出す） */
-function showTurnSummary(lines, oppName) {
-    S.sheetKind = 'summary';
-    openSheet(`<h2>${esc(oppName)}のターンにあったこと</h2>
-      <div class="loglist">${lines.map(logHTML).join('')}</div>
-      <button class="btn primary" data-a="close">OK</button>`, b => {
-        b.querySelector('[data-a=close]').onclick = closeSheet;
-        wireCardLinks(b, () => showTurnSummary(lines, oppName));
-    });
-}
-
 function canText(u) {
     const mine = S.view && S.view.players[S.view.me].field.some(x => x.uid === u.uid);
     const when = S.view && S.view.active === (mine ? S.view.me : 1 - S.view.me) ? '今' : (mine ? '次の自分のターンに' : '相手の次のターンに');
@@ -1013,7 +998,7 @@ function showCardList() {
         const stat = c.type === '人' ? `${c.atk}/${c.hp}` : '術';
         const kw = (c.keywords.length ? `［${c.keywords.join('・')}］` : '') + ((c.tribes || []).length ? ` タイプ${c.tribes.join('・')}` : '');
         const fx = c.effects.map(e => (e.name ? `【${e.name}】` : '') + e.text).join(' ');
-        return `<div class="cell" data-id="${esc(id)}"><div class="slot"></div><div><div class="t">${esc(c.name)}</div><div class="d">コスト${c.cost} ${stat} ${esc(kw)}<br>${esc(fx)}</div></div></div>`;
+        return `<div class="cell" data-id="${esc(id)}"><div class="slot"></div><div><div class="t">${esc(c.name)}</div><div class="d">コスト${c.cost} ${stat} ${esc(kw)}<br>${esc(fx).replace(/\n/g, '<br>')}</div></div></div>`;
     };
     const probs = S.problems.length
         ? `<div class="problems"><b>cards.csv の直す所</b><br>${S.problems.map(p => `${p.line}行目 ${esc(p.name || p.id)}：${p.errors.map(esc).join(' / ')}`).join('<br>')}</div>`
@@ -1067,7 +1052,11 @@ function showRules() {
           <li>人の効果は、書いてあるときに起きる。登場時＝場に出たとき、ラストワード＝倒れたとき、攻撃時＝攻撃したとき、ターン終了時＝自分のターンの終わり</li>
           <li>術は使ったらすぐ効いて、捨て札へ</li>
           <li>効果で出てきた人は、倒れると捨て札に行かずに消える</li>
-          <li>X の数え方はカードごとに書いてある。手札のカードには、今使ったときの X が出る</li>
+          <li>「それに」「それは」の「それ」は、直前に場に出した人・手札に加えたカード</li>
+          <li>リリースN: 自分の捨て札から、コストがN以下の人を1体場に出す（コストの大きい人から。同じならランダム）。出しても登場時は起きない</li>
+          <li>除外: 捨て札にも行かずに、その試合から消える（消えたカードは両方に見える）</li>
+          <li>選択（1）（2）…のカードは、使うときにどれか1つを選ぶ</li>
+          <li>X の数え方はカードの文に書いてある。試合中は文の後ろに今の X が出る</li>
           <li>タイプは仲間の印。そのタイプの人を数えるカードがある</li>
           <li>条件を満たした手札は黄色く光る（別のカードに変わった、「Xが N 以上なら」に届いた など）</li>
           <li>手札のコストの数字が赤いときは、相手の効果でコストが上がっている</li>
@@ -1076,7 +1065,7 @@ function showRules() {
         <ul>
           <li>場の人の枠の色: 緑＝相手に直接攻撃できる、黄色＝相手の人にだけ攻撃できる、枠なし＝攻撃できない。相手の人の色は「相手の次のターンに」どうなるか</li>
           <li>カードを押すと詳しい説明が出る。効果の文やログの「カード名」を押すと、そのカードが見られる</li>
-          <li>「捨て札」で、両方の捨て札と除外されたカードが見られる。相手のターンが終わると、相手が何をしたかのまとめが出る</li>
+          <li>「捨て札」で、両方の捨て札と除外されたカードが見られる。相手が何をしたかは、真ん中のログとメニューの「ログ」で見られる</li>
         </ul>
         <h3>キーワード</h3>
         ${kwHelpHTML(Object.keys(S.kwHelp))}
