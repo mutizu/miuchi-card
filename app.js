@@ -874,7 +874,8 @@ const TERM_HELP = [
 ];
 function termsIn(c) {
     const all = c.effects.map(e => e.text).join('\n');
-    return TERM_HELP.filter(([t]) => (t === 'それ' ? /それ[にはを]/.test(all) : all.includes(t)));
+    return TERM_HELP.filter(([t]) => (t === 'それ' ? /それ[にはを]/.test(all) : all.includes(t)))
+        .map(([t, h]) => (t === 'それ' && /自分の(?:他の)?(?:人|フォロワー)が(?:場に)?出(?:た|る)(?:とき|時|たび)/.test(all) ? [t, h + '。「自分の他の人が場に出たとき」では、出てきた人'] : [t, h]));
 }
 
 function kwHelpHTML(kws, terms = []) {

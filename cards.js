@@ -28,7 +28,9 @@ const KEYWORD_HELP = {
     '威圧': '相手の人はこの人を攻撃できない（術や効果は当たる。守護も持っていたら威圧が優先で、壁にならない）',
 };
 // 「ラストワード」（倒れたとき）は中では '退場時' として扱う。CSV はどちらで書いても読める
-const TIMINGS = ['登場時', 'ラストワード', '退場時', '攻撃時', 'ターン終了時'];
+const TIMINGS = ['登場時', 'ラストワード', '退場時', '攻撃時', 'ターン終了時', '味方登場時'];
+// 「自分の他の人が場に出たとき：」… これが場にいる間、自分の場に他の人が出るたびに起きる。出た人が「それ」
+const ALLY_ENTER = /^自分の(?:他の)?(?:人|フォロワー)が(?:場に)?出(?:た|る)(?:とき|時|たび)(?:に)?(?:\s*[:、,]\s*|(?=それ))/;
 
 // 「対象」の言い回し。長いものから順に照合する（「人全員」が「相手の人全員」に先に当たらないように）
 const SELECTORS = [
@@ -263,7 +265,8 @@ function parseEffects(text, type, errors) {
             continue;
         }
         if ((m = body.match(/^【(.+?)】\s*/))) { name = m[1]; body = body.slice(m[0].length); }
-        if ((m = body.match(/^([^:]+?):\s*/)) && TIMINGS.includes(m[1])) { timing = m[1]; body = body.slice(m[0].length); }
+        if ((m = body.match(ALLY_ENTER))) { timing = '味方登場時'; body = body.slice(m[0].length); }
+        else if ((m = body.match(/^([^:]+?):\s*/)) && TIMINGS.includes(m[1])) { timing = m[1]; body = body.slice(m[0].length); }
         if (timing === 'ラストワード') timing = '退場時';
         if ((m = body.match(/^使用時:\s*/))) { body = body.slice(m[0].length); }
         const written = !!(name || timing); // 技名かタイミングを書いた文は、新しい効果の始まり

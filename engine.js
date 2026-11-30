@@ -141,6 +141,21 @@ function noteEntered(s, p, u) {
     (p.fieldLog = p.fieldLog || []).push(u.id);
 }
 
+/** 自分の場に人が出たあと: 場にいる自分の他の人の「自分の他の人が場に出たとき」を起こす。出てきた人が「それ」 */
+let allyDepth = 0;
+function allyEntered(s, p, u) {
+    if (allyDepth > 4) return; // 「出たとき、出す」の連鎖で止まらなくならないように
+    allyDepth++;
+    try {
+        for (const x of p.field.slice()) {
+            if (x.uid === u.uid || x.destroyed || x.hp - x.dmg <= 0 || !p.field.includes(x)) continue;
+            for (const eff of def(s, x.id).effects) {
+                if (eff.timing === '味方登場時') runEffect(s, { side: x.owner, selfUid: x.uid, cardId: x.id, selfToken: !!x.token, it: u }, eff);
+            }
+        }
+    } finally { allyDepth--; }
+}
+
 function makeUnit(s, owner, id, uid = s.seq++) {
     const d = def(s, id);
     return {
@@ -342,7 +357,7 @@ function damage(s, u, n, src) {
 const CREATES = new Set(['summon', 'addHand', 'reviveSelf', 'release']);
 
 function runEffect(s, ctx, eff) {
-    ctx = { ...ctx, summoned: [], added: [] }; // 「出した人」「それ」はその効果の中で出した人・加えたカードだけ
+    ctx = { ...ctx, summoned: ctx.it ? [ctx.it] : [], added: [] }; // 「出した人」「それ」はその効果の中で出した人・加えたカードだけ（味方登場時は出てきた人）
     emit(s, { t: 'effect', side: ctx.side, id: ctx.cardId, uid: ctx.selfUid, name: eff.name, timing: eff.timing });
     const actions = eff.modes ? (eff.modes[ctx.choice] || eff.modes[0]).actions : eff.actions;
     for (const a of actions) {
@@ -409,6 +424,7 @@ function runAction(s, ctx, a) {
                 noteEntered(s, p, u);
                 (ctx.summoned = ctx.summoned || []).push(u);
                 emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, revive: true });
+                allyEntered(s, p, u);
                 break;
             }
             case 'loseLastWord':
@@ -447,6 +463,7 @@ function runAction(s, ctx, a) {
                 noteEntered(s, p, u);
                 (ctx.summoned = ctx.summoned || []).push(u);
                 emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, release: true });
+                allyEntered(s, p, u);
                 break;
             }
             case 'tutor': {
@@ -465,6 +482,7 @@ function runAction(s, ctx, a) {
                     noteEntered(s, p, u);
                     (ctx.summoned = ctx.summoned || []).push(u);
                     emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, tutor: true });
+                    allyEntered(s, p, u);
                 }
                 break;
             }
@@ -491,6 +509,7 @@ function runAction(s, ctx, a) {
                     noteEntered(s, p, u);
                     (ctx.summoned = ctx.summoned || []).push(u);
                     emit(s, { t: 'summon', side: ctx.side, unit: { ...u } });
+                    allyEntered(s, p, u);
                 }
                 break;
             default: {
@@ -625,6 +644,7 @@ function playCard(s, pi, card, target, free, choice = null) {
         p.field.push(u);
         noteEntered(s, p, u);
         emit(s, { t: 'play', side: pi, id: card.id, uid: card.uid, free: !!free, unit: { ...u } });
+        allyEntered(s, p, u);
         runTiming(s, u, '登場時', target, choice);
     } else {
         emit(s, { t: 'play', side: pi, id: card.id, uid: card.uid, free: !!free });
