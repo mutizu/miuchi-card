@@ -119,7 +119,9 @@ function parseAction(raw) {
         return inner ? { op: 'ifX', min: +m[1], inner } : null;
     }
     if ((m = s.match(/^カードを(\d+)枚引く$/))) return { op: 'draw', n: +m[1] };
-    if ((m = s.match(/^「(.+?)」を(?:(\d+)枚)?手札に加える$/))) return { op: 'addHand', token: m[1], n: m[2] ? +m[2] : 1 };
+    if ((m = s.match(/^(?:手札に)?「(.+?)」を(?:(\d+)枚)?手札に加える$/)) || (m = s.match(/^手札に「(.+?)」を?(?:(\d+)枚)?加える$/))) return { op: 'addHand', token: m[1], n: m[2] ? +m[2] : 1 };
+    // 「それは突進を持つ」… 同じ効果の中で手札に加えたカード・出した人に、能力を付ける
+    if ((m = s.match(/^それ(?:は|に)「?(.+?)」?を(?:持つ|与える)$/)) && KEYWORDS.includes(m[1])) return { op: 'grantLast', kw: m[1] };
     if (/^手札(?:から|の)1枚をシールドに置く$/.test(s)) return { op: 'handToShield', sel: { side: 'me', mode: 'handChoose', phrase: '手札の1枚' } };
     // リリースN … 自分の捨て札から、コストN以下の人を1体出す（コストの大きいものから。同じならランダム）
     if ((m = s.match(/^リリース(\d+)(?:を1回(?:行う)?)?$/))) return { op: 'release', n: +m[1] };

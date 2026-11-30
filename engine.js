@@ -313,7 +313,7 @@ function damage(s, u, n, src) {
 }
 
 function runEffect(s, ctx, eff) {
-    ctx = { ...ctx, summoned: [] }; // 「出した人」はその効果の中で出した人だけ
+    ctx = { ...ctx, summoned: [], added: [] }; // 「出した人」「それ」はその効果の中で出した人・加えたカードだけ
     emit(s, { t: 'effect', side: ctx.side, id: ctx.cardId, uid: ctx.selfUid, name: eff.name, timing: eff.timing });
     const actions = eff.modes ? (eff.modes[ctx.choice] || eff.modes[0]).actions : eff.actions;
     for (const a of actions) {
@@ -361,8 +361,15 @@ function runAction(s, ctx, a) {
             case 'addHand':
                 for (let i = 0; i < a.n && a.tokenId; i++) {
                     const card = addToHand(s, ctx.side, a.tokenId, 'effect');
-                    if (card) emit(s, { t: 'addHand', side: ctx.side, id: a.tokenId, uid: card.uid });
+                    // デッキのカードの写しを作ったら数えておく（枚数の点検用。写しも倒れたら捨て札に行く）
+                    if (def(s, a.tokenId).inDeck) p.created = (p.created || 0) + 1;
+                    if (card) { (ctx.added = ctx.added || []).push(card); emit(s, { t: 'addHand', side: ctx.side, id: a.tokenId, uid: card.uid }); }
                 }
+                break;
+            case 'grantLast':
+                // 「それは〇〇を持つ」: この効果で手札に加えたカードと、出した人に
+                for (const c of ctx.added || []) { c.kw = [...(c.kw || []), a.kw]; emit(s, { t: 'grantHand', side: ctx.side, uid: c.uid, kw: a.kw }); }
+                for (const u of ctx.summoned || []) if (findUnit(s, u.uid) && !hasKw(u, a.kw)) { u.kw.push(a.kw); emit(s, { t: 'grant', uid: u.uid, kw: a.kw }); }
                 break;
             case 'handToShield': {
                 // 選んだ手札を、裏向きでシールドに足す（相手には何を置いたか見えない）
@@ -513,6 +520,7 @@ function playCard(s, pi, card, target, free, choice = null) {
     s.history.push(card.id);
     if (d.type === '人') {
         const u = makeUnit(s, pi, card.id, card.uid);
+        for (const k of card.kw || []) if (!hasKw(u, k)) u.kw.push(k); // 手札で付いた能力
         p.field.push(u);
         emit(s, { t: 'play', side: pi, id: card.id, uid: card.uid, free: !!free, unit: { ...u } });
         runTiming(s, u, '登場時', target, choice);
@@ -687,7 +695,7 @@ function viewFor(s, me) {
             deck: p.deck.length,
             grave: p.grave.slice(),
             exile: (p.exile || []).slice(),
-            hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id })) : p.hand.length,
+            hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id, kw: c.kw || [] })) : p.hand.length,
             field: p.field.map(u => unitView(u, s)),
             mana: p.mana, maxMana: p.maxMana, played: p.played || 0,
         })),

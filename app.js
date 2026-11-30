@@ -474,7 +474,7 @@ window.addEventListener('resize', () => { fitSizes(); if (S.view) render(); });
 fitSizes();
 
 /** カードの顔。unit を渡すと場の状態（ダメージ・上乗せ）で数字を出す */
-function cardFace(id, { unit = null, cost = false, big = false } = {}) {
+function cardFace(id, { unit = null, cost = false, big = false, extraKw = [] } = {}) {
     const c = S.cards[id] || { name: '？', type: '人', atk: 0, hp: 0, keywords: [] };
     const e = el('div', unit ? 'unit' : 'card');
     const art = el('div', 'art'); art.style.backgroundImage = artFor(id);
@@ -492,7 +492,7 @@ function cardFace(id, { unit = null, cost = false, big = false } = {}) {
         const a = el('div', 'badge atk' + (unit && atk > c.atk ? ' up' : ''), atk);
         const h = el('div', 'badge hp' + (unit && unit.dmg > 0 ? ' hurt' : '') + (unit && unit.hp > c.hp ? ' up' : ''), hp);
         e.append(a, h);
-        const kws = unit ? [...unit.kw, ...(unit.stun ? ['攻撃不能'] : [])] : c.keywords;
+        const kws = unit ? [...unit.kw, ...(unit.stun ? ['攻撃不能'] : [])] : [...new Set([...c.keywords, ...extraKw])];
         if (kws.length) {
             const tags = el('div', 'kwtags');
             for (const k of kws) tags.appendChild(el('span', '', esc(k)));
@@ -563,7 +563,7 @@ function render() {
     hand.style.setProperty('--hw', hw + 'px');
     hand.style.maxWidth = '';
     P.hand.forEach((c, i) => {
-        const e = cardFace(c.id, { cost: true });
+        const e = cardFace(c.id, { cost: true, extraKw: c.kw || [] });
         e.dataset.hand = c.uid;
         if (P.hand.length > 5 && i === perRow) hand.appendChild(el('div', 'break'));
         if (myTurn && c.uid in v.hints.play) e.classList.add('playable');
@@ -685,6 +685,7 @@ function onHandTap(c) {
         else why = '対象がいないので使えない';
     }
     showDetail(c.id, {
+        extraKw: c.kw || [],
         why,
         action: playable ? {
             label: S.cards[c.id].type === '術' ? '使う' : '出す',
@@ -810,10 +811,10 @@ function kwHelpHTML(kws) {
     return `<div class="kwhelp">${kws.map(k => `<div><b>${esc(k)}</b>${esc(S.kwHelp[k] || '')}</div>`).join('')}</div>`;
 }
 
-function showDetail(id, { unit = null, action = null, why = null, onClose = null } = {}) {
+function showDetail(id, { unit = null, action = null, why = null, onClose = null, extraKw = [] } = {}) {
     const c = S.cards[id];
     S.sheetKind = 'detail';
-    const kws = unit ? [...new Set([...unit.kw, ...c.keywords.filter(k => k === 'トリガー')])] : c.keywords;
+    const kws = unit ? [...new Set([...unit.kw, ...c.keywords.filter(k => k === 'トリガー')])] : [...new Set([...c.keywords, ...extraKw])];
     const stats = c.type === '人'
         ? (unit ? `攻撃 ${unit.atk} ・ 体力 ${unit.hp - unit.dmg}/${unit.hp}` : `攻撃 ${c.atk} ・ 体力 ${c.hp}`)
         : '術（使ったらすぐ効いて捨て札へ）';
@@ -835,7 +836,7 @@ function showDetail(id, { unit = null, action = null, why = null, onClose = null
         ${action ? `<button class="btn primary" data-a="go">${esc(action.label)}</button>` : ''}
         <button class="btn" data-a="close">${onClose ? 'もどる' : '閉じる'}</button>
       </div>`, b => {
-        b.querySelector('.slot').replaceWith(cardFace(id, { unit, big: true }));
+        b.querySelector('.slot').replaceWith(cardFace(id, { unit, big: true, extraKw }));
         b.querySelector('[data-a=close]').onclick = () => { closeSheet(); if (onClose) onClose(); };
         if (action) b.querySelector('[data-a=go]').onclick = action.run;
     });
