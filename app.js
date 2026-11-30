@@ -477,6 +477,11 @@ window.addEventListener('resize', () => { fitSizes(); if (S.view) render(); });
 fitSizes();
 
 /** カードの顔。unit を渡すと場の状態（ダメージ・上乗せ）で数字を出す */
+// 守護の盾（銀と青。内側に細い縁）
+const SHIELD_SVG = `<svg viewBox="0 0 24 26" aria-hidden="true"><defs><linearGradient id="shg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9d6ea"/><stop offset=".55" stop-color="#7f97bb"/><stop offset="1" stop-color="#55698d"/></linearGradient></defs>`
+    + `<path d="M12 1.2 L22.3 4.8 V12.2 C22.3 18.4 17.6 22.8 12 24.8 C6.4 22.8 1.7 18.4 1.7 12.2 V4.8 Z" fill="url(#shg)" stroke="#fff" stroke-width="1.6"/>`
+    + `<path d="M12 4.4 L19.2 6.9 V12.3 C19.2 16.7 16 19.9 12 21.5 C8 19.9 4.8 16.7 4.8 12.3 V6.9 Z" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1"/></svg>`;
+
 function cardFace(id, { unit = null, cost = false, big = false, extraKw = [], costUp = 0 } = {}) {
     const c = S.cards[id] || { name: '？', type: '人', atk: 0, hp: 0, keywords: [] };
     const e = el('div', unit ? 'unit' : 'card');
@@ -496,10 +501,17 @@ function cardFace(id, { unit = null, cost = false, big = false, extraKw = [], co
         const h = el('div', 'badge hp' + (unit && unit.dmg > 0 ? ' hurt' : '') + (unit && unit.hp > c.hp ? ' up' : ''), hp);
         e.append(a, h);
         const kws = unit ? [...unit.kw, ...(unit.stun ? ['攻撃不能'] : []), ...(unit.noLW ? ['ラストワード無し'] : [])] : [...new Set([...c.keywords, ...extraKw])];
-        if (kws.length) {
+        // 守護は文字の札でなく、上に盾のマークを出す（シャドバのように一目でわかるように）。場では文字の札は出さない
+        const guard = kws.includes('守護');
+        const tagKws = unit && guard ? kws.filter(k => k !== '守護') : kws;
+        if (tagKws.length) {
             const tags = el('div', 'kwtags');
-            for (const k of kws) tags.appendChild(el('span', '', esc(k)));
+            for (const k of tagKws) tags.appendChild(el('span', '', esc(k)));
             e.appendChild(tags);
+        }
+        if (guard) {
+            e.classList.add('guard');
+            e.appendChild(el('div', 'shieldmark', SHIELD_SVG));
         }
         // 威圧持ちは、場（と大きく見せるとき）にメラメラ燃える縁をつける（カードの後ろに敷くので、攻撃できる枠の色は上に見える）
         if ((unit || big) && kws.includes('威圧')) {
