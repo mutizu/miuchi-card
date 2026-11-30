@@ -101,7 +101,7 @@ function needName() {
 
 $('#btnCpu').onclick = () => {
     const name = needName(); if (!name) return;
-    socket.emit('create', { name, token, cpu: true, deck: usableDeck(), cpuDeck: cpuDeckChoice() }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
+    socket.emit('create', { name, token, cpu: true, deck: usableDeck(), cpuDeck: cpuDeckChoice(), cpuLevel: LS.get('miuchi.cpuLevel', 'normal') }, res => { if (res.ok) LS.set('miuchi.room', res.code); });
 };
 $('#btnCreate').onclick = () => {
     const name = needName(); if (!name) return;
@@ -1097,6 +1097,7 @@ function showRules() {
         <h3>準備</h3>
         <ul>
           <li>デッキは${size}枚。同じカードは${copies}枚まで。最初の画面の「デッキを組む」で自分で組める（そのスマホに10個まで保存。名前・種類・コスト・キーワードで絞り込める）。対戦では「使うデッキ」で選んだものを使う（そろっていなければおまかせ）</li>
+          <li>CPU の強さは「CPUの強さ」で選べる。かんたん＝ときどき変な手を打つ。ふつう＝1手先を読む。バカ強い＝このターンの動きを全部ためして、相手の殴り返しまで読む（相手の手札は見ない）</li>
           <li>CPU のデッキは「CPUのデッキ」で選べる。いろいろ＝試合ごとにテーマのちがうデッキ（速攻・守り・トリガー・タイプ など）、または自分が組んだデッキ。名前の横に出る</li>
           <li>山札から${R.territory}枚を裏向きで「シールド」にし、${R.openingHand}枚が手札</li>
           <li>${R.firstTerritory != null && R.firstTerritory !== R.territory ? `先攻はシールド${R.firstTerritory}枚で、` : '先攻は'}最初のターンにカードを引かない。後攻は「おまけ」（0コストでマナ+1）を1枚もらう</li>
@@ -1220,6 +1221,9 @@ function renderCpuDeck() {
     sel.value = v === 'theme' || v === 'starter' || list.some(d => d.id === v) ? v : 'theme';
 }
 $('#cpuDeck').onchange = e => LS.set('miuchi.cpuDeck', e.target.value);
+// CPU の強さ: かんたん / ふつう / バカ強い（次に CPU と対戦するときから）
+$('#cpuLevel').value = ['easy', 'normal', 'hard'].includes(LS.get('miuchi.cpuLevel', 'normal')) ? LS.get('miuchi.cpuLevel', 'normal') : 'normal';
+$('#cpuLevel').onchange = e => LS.set('miuchi.cpuLevel', e.target.value);
 socket.on('cards', () => renderDeckStatus());
 
 // 組んでいるデッキ（保存するまでは、保存してあるものは変わらない）

@@ -19,6 +19,8 @@
         del(k) { try { localStorage.removeItem(k); } catch { } },
     };
     const rand = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+    // CPU の強さ（bot.js の level）と、名前の頭につける言葉。ふつうは何もつけない
+    const LEVEL_NAME = { easy: 'かんたん', normal: '', hard: 'バカ強い' };
     const newId = () => Math.random().toString(36).slice(2, 12);
 
     function create() {
@@ -67,7 +69,7 @@
                 const g = room.game ? (({ cards, rng, events, ...rest }) => rest)(room.game) : null;
                 LS.set('miuchi.host', JSON.stringify({
                     code: room.code, nextFirst: room.nextFirst, rematch: [...room.rematch], game: g,
-                    seats: room.seats.map(s => s && { name: s.name, token: s.token, gid: s.gid, bot: !!s.bot, local: !!s.local, deck: s.deck || null }),
+                    seats: room.seats.map(s => s && { name: s.name, token: s.token, gid: s.gid, bot: !!s.bot, local: !!s.local, deck: s.deck || null, level: s.level || null }),
                 }));
             }
             function sendRoom() {
@@ -92,7 +94,7 @@
                     // 決まったデッキを使わせるとき（カードが変わって使えなくなっていたら、テーマで組む）
                     if (seat.fixed && !MiuchiCards.deckProblem(seat.fixed.deck, ctx.cards, E.RULES)) {
                         seat.deck = seat.fixed.deck.slice();
-                        seat.name = `CPU（${seat.fixed.name}）`;
+                        seat.name = `${LEVEL_NAME[seat.level] || ''}CPU（${seat.fixed.name}）`;
                         continue;
                     }
                     const all = MiuchiCards.cpuThemes(ctx.cards);
@@ -100,7 +102,7 @@
                     const t = themes[rand(themes.length)] || all[0];
                     seat.theme = t.key;
                     seat.deck = MiuchiCards.themedDeck(ctx.cards, E.RULES, t, () => rand(2 ** 30) / 2 ** 30);
-                    seat.name = `CPU（${t.label}）`;
+                    seat.name = `${LEVEL_NAME[seat.level] || ''}CPU（${t.label}）`;
                 }
             }
             function startGame() {
@@ -132,7 +134,7 @@
                 botTimer = setTimeout(() => {
                     if (room.game !== g || g.winner !== null) return;
                     try {
-                        const a = B.decide(g, actor, 'normal');
+                        const a = B.decide(g, actor, room.seats[actor].level || 'normal');
                         if (!a) return;
                         const r = E.apply(g, actor, a);
                         if (!r.ok) { console.error('CPU が不正な行動:', a, r.error); E.apply(g, actor, { type: 'end' }); }
@@ -236,14 +238,14 @@
             };
         }
 
-        function newHost({ name, token, cpu, deck, cpuDeck }) {
+        function newHost({ name, token, cpu, deck, cpuDeck, cpuLevel }) {
             let code = '';
             for (let i = 0; i < 4; i++) code += CODE_CHARS[rand(CODE_CHARS.length)];
             // cpuDeck: { deck, name } を渡すと、CPU はそのデッキを毎回使う（無ければテーマを選んで組む）
             const fixed = cpuDeck && Array.isArray(cpuDeck.deck) ? { deck: cpuDeck.deck.slice(), name: String(cpuDeck.name || '').slice(0, 16) } : null;
             return Host({
                 code, nextFirst: rand(2), rematch: [], game: null,
-                seats: [{ name, token, local: true, deck: deck || null }, cpu ? { name: 'CPU', bot: true, fixed } : null],
+                seats: [{ name, token, local: true, deck: deck || null }, cpu ? { name: 'CPU', bot: true, fixed, level: LEVEL_NAME[cpuLevel] !== undefined ? cpuLevel : 'normal' } : null],
             });
         }
 
@@ -354,7 +356,7 @@
                 switch (ev) {
                     case 'create': {
                         leaveAll();
-                        host = newHost({ name: String(data.name || 'ななし').slice(0, 12), token: data.token, cpu: !!data.cpu, deck: data.deck, cpuDeck: data.cpuDeck });
+                        host = newHost({ name: String(data.name || 'ななし').slice(0, 12), token: data.token, cpu: !!data.cpu, deck: data.deck, cpuDeck: data.cpuDeck, cpuLevel: data.cpuLevel });
                         LS.set('miuchi.role', 'host');
                         cb({ ok: true, code: host.room.code });
                         host.start();
