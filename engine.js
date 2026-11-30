@@ -366,6 +366,22 @@ function runAction(s, ctx, a) {
                     if (card) { (ctx.added = ctx.added || []).push(card); emit(s, { t: 'addHand', side: ctx.side, id: a.tokenId, uid: card.uid }); }
                 }
                 break;
+            case 'reviveSelf': {
+                // ラストワード: 倒れたこの人の写しを場に出す。倒れた方は捨て札に残り、写しも倒れたら捨て札に入る（捨て札は2枚増える）
+                // 倒れたのが効果で出た写し（倒れたら消える方）なら、出すのもそうする
+                if (p.field.length >= s.rules.fieldMax || !ctx.cardId) break;
+                const u = makeUnit(s, ctx.side, ctx.cardId);
+                if (ctx.selfToken) u.token = true;
+                else p.created = (p.created || 0) + 1; // デッキのカードの写しを作った（枚数の点検用）
+                p.field.push(u);
+                p.entered = (p.entered || 0) + 1;
+                (ctx.summoned = ctx.summoned || []).push(u);
+                emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, revive: true });
+                break;
+            }
+            case 'loseLastWord':
+                for (const u of ctx.summoned || []) { u.noLastWord = true; emit(s, { t: 'grant', uid: u.uid, kw: 'ラストワード無し' }); }
+                break;
             case 'grantLast':
                 // 「それは〇〇を持つ」: この効果で手札に加えたカードと、出した人に
                 for (const c of ctx.added || []) { c.kw = [...(c.kw || []), a.kw]; emit(s, { t: 'grantHand', side: ctx.side, uid: c.uid, kw: a.kw }); }
@@ -459,9 +475,10 @@ function runAction(s, ctx, a) {
 
 function runTiming(s, unit, timing, target = null, choice = null) {
     const d = def(s, unit.id);
+    if (timing === '退場時' && unit.noLastWord) return; // ラストワードを失った人
     for (const eff of d.effects) {
         if (eff.timing !== timing) continue;
-        runEffect(s, { side: unit.owner, selfUid: unit.uid, cardId: unit.id, target, choice }, eff);
+        runEffect(s, { side: unit.owner, selfUid: unit.uid, cardId: unit.id, selfToken: !!unit.token, target, choice }, eff);
     }
 }
 
@@ -704,7 +721,7 @@ function attackPotential(s, u) {
 }
 
 function unitView(u, s) {
-    return { uid: u.uid, id: u.id, atk: u.atk, hp: u.hp, dmg: u.dmg, kw: u.kw.slice(), sick: u.sick, attacks: u.attacks, token: u.token, stun: u.stunTill != null, can: attackPotential(s, u) };
+    return { uid: u.uid, id: u.id, atk: u.atk, hp: u.hp, dmg: u.dmg, kw: u.kw.slice(), sick: u.sick, attacks: u.attacks, token: u.token, stun: u.stunTill != null, noLW: !!u.noLastWord, can: attackPotential(s, u) };
 }
 
 function viewFor(s, me) {

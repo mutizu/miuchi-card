@@ -25,7 +25,8 @@ const KEYWORD_HELP = {
     '2回攻撃': '1ターンに2回攻撃できる',
     'トリガー': 'シールドから手札に入ったとき、タダで出せる（術ならタダで使える）',
 };
-const TIMINGS = ['登場時', '退場時', '攻撃時', 'ターン終了時'];
+// 「ラストワード」（倒れたとき）は中では '退場時' として扱う。CSV はどちらで書いても読める
+const TIMINGS = ['登場時', 'ラストワード', '退場時', '攻撃時', 'ターン終了時'];
 
 // 「対象」の言い回し。長いものから順に照合する（「人全員」が「相手の人全員」に先に当たらないように）
 const SELECTORS = [
@@ -118,6 +119,9 @@ function parseAction(raw) {
         const inner = parseAction(m[2]);
         return inner ? { op: 'ifX', min: +m[1], inner } : null;
     }
+    // ラストワードで自分を場に戻す・戻した人からラストワードを消す
+    if (/^(?:これ|この人)を場に(?:出す|戻す)$/.test(s)) return { op: 'reviveSelf' };
+    if (/^それ(?:は|の)ラストワードを失う$/.test(s)) return { op: 'loseLastWord' };
     if ((m = s.match(/^カードを(\d+)枚引く$/))) return { op: 'draw', n: +m[1] };
     if ((m = s.match(/^(?:手札に)?「(.+?)」を(?:(\d+)枚)?手札に加える$/)) || (m = s.match(/^手札に「(.+?)」を?(?:(\d+)枚)?加える$/))) return { op: 'addHand', token: m[1], n: m[2] ? +m[2] : 1 };
     // 「それは突進を持つ」… 同じ効果の中で手札に加えたカード・出した人に、能力を付ける
@@ -169,10 +173,11 @@ function parseEffects(text, type, errors) {
         }
         if ((m = body.match(/^【(.+?)】\s*/))) { name = m[1]; body = body.slice(m[0].length); }
         if ((m = body.match(/^([^:]+?):\s*/)) && TIMINGS.includes(m[1])) { timing = m[1]; body = body.slice(m[0].length); }
+        if (timing === 'ラストワード') timing = '退場時';
         if ((m = body.match(/^使用時:\s*/))) { body = body.slice(m[0].length); }
 
         if (type === '人' && !timing) {
-            errors.push(`「${sentence}」: 人の効果には「登場時：」「退場時：」などのタイミングが要る`);
+            errors.push(`「${sentence}」: 人の効果には「登場時：」「ラストワード：」などのタイミングが要る`);
             continue;
         }
         if (type === '術' && timing) {

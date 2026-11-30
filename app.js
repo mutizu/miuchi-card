@@ -300,7 +300,7 @@ function noteEvent(e, view) {
         case 'addHand': line = `${W(e.side)}の手札に${R(e.id)}が加わった`; break;
         case 'upgrade': line = null; break; // ログには出さない（手札で光るだけ）
         case 'toShield': line = `${W(e.side)}が手札を1枚シールドに置いた（シールド${e.count}枚）`; break;
-        case 'summon': line = e.release ? `${W(e.side)}の捨て札から${R(e.unit.id)}が出た` : null; break;
+        case 'summon': line = e.release ? `${W(e.side)}の捨て札から${R(e.unit.id)}が出た` : e.revive ? `${R(e.unit.id)}が場に戻ってきた` : null; break;
         case 'attack': line = e.target === 'face'
             ? `${R(S.uidCard[e.uid])}が${W(1 - e.side)}に直接攻撃`
             : `${R(S.uidCard[e.uid])}→${R(S.uidCard[e.target])}`; break;
@@ -494,7 +494,7 @@ function cardFace(id, { unit = null, cost = false, big = false, extraKw = [] } =
         const a = el('div', 'badge atk' + (unit && atk > c.atk ? ' up' : ''), atk);
         const h = el('div', 'badge hp' + (unit && unit.dmg > 0 ? ' hurt' : '') + (unit && unit.hp > c.hp ? ' up' : ''), hp);
         e.append(a, h);
-        const kws = unit ? [...unit.kw, ...(unit.stun ? ['攻撃不能'] : [])] : [...new Set([...c.keywords, ...extraKw])];
+        const kws = unit ? [...unit.kw, ...(unit.stun ? ['攻撃不能'] : []), ...(unit.noLW ? ['ラストワード無し'] : [])] : [...new Set([...c.keywords, ...extraKw])];
         if (kws.length) {
             const tags = el('div', 'kwtags');
             for (const k of kws) tags.appendChild(el('span', '', esc(k)));
