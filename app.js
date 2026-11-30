@@ -303,6 +303,8 @@ function noteEvent(e, view) {
         case 'exile': line = `${W(e.side)}の手札から${R(e.id)}が除外された`; break;
         case 'addHand': line = `${W(e.side)}の手札に${R(e.id)}が加わった`; break;
         case 'upgrade': line = null; break; // ログには出さない（手札で光るだけ）
+        case 'costUp': line = e.count ? `${W(e.side)}の手札${e.count}枚のコストが+${e.n}（${W(e.side)}の次のターンが終わるまで）` : `${W(e.side)}の手札が無いので何も起きなかった`; break;
+        case 'costUpEnd': line = `${W(e.side)}の手札のコストが元に戻った`; break;
         case 'toShield': line = `${W(e.side)}が手札を1枚シールドに置いた（シールド${e.count}枚）`; break;
         case 'summon': line = e.release ? `${W(e.side)}の捨て札から${R(e.unit.id)}が出た` : e.revive ? `${R(e.unit.id)}が場に戻ってきた` : null; break;
         case 'attack': line = e.target === 'face'
@@ -442,6 +444,7 @@ async function playEvents(events, view, lines = []) {
             case 'buff': floatAt(uidEl(e.uid), `${e.da >= 0 ? '+' : ''}${e.da}/${e.dh >= 0 ? '+' : ''}${e.dh}`, 'heal'); await sleep(150); break;
             case 'grant': floatAt(uidEl(e.uid), e.kw, 'name'); await sleep(150); break;
             case 'stun': floatAt(uidEl(e.uid), '攻撃不能', 'name'); await sleep(150); break;
+            case 'costUp': if (e.count) { floatAt(sideBar(e.side), `手札コスト+${e.n}`, 'name'); await sleep(300); } break;
             case 'destroy':
             case 'bounce': {
                 const t = uidEl(e.uid);
@@ -480,7 +483,7 @@ window.addEventListener('resize', () => { fitSizes(); if (S.view) render(); });
 fitSizes();
 
 /** カードの顔。unit を渡すと場の状態（ダメージ・上乗せ）で数字を出す */
-function cardFace(id, { unit = null, cost = false, big = false, extraKw = [] } = {}) {
+function cardFace(id, { unit = null, cost = false, big = false, extraKw = [], costUp = 0 } = {}) {
     const c = S.cards[id] || { name: '？', type: '人', atk: 0, hp: 0, keywords: [] };
     const e = el('div', unit ? 'unit' : 'card');
     const art = el('div', 'art'); art.style.backgroundImage = artFor(id);
@@ -491,7 +494,7 @@ function cardFace(id, { unit = null, cost = false, big = false, extraKw = [] } =
     if (!big && len >= 7) strip.style.fontSize = '8px';
     else if (!big && len >= 5) strip.style.fontSize = '9px';
     e.appendChild(strip);
-    if (cost || big || !unit) e.appendChild(el('div', 'badge cost', c.cost));
+    if (cost || big || !unit) e.appendChild(el('div', 'badge cost' + (costUp ? ' taxed' : ''), Math.max(0, c.cost + costUp)));
     if (c.type === '人') {
         const atk = unit ? unit.atk : c.atk;
         const hp = unit ? unit.hp - unit.dmg : c.hp;
@@ -538,6 +541,8 @@ function render() {
     $('#myTerr').textContent = P.territory; renderPips($('#myTerrPips'), P.territory);
     $('#myDeck').textContent = P.deck;
     $('#myMana').textContent = `${P.mana}/${P.maxMana}`;
+    // 「手札のコスト+N」がかかっているあいだの印
+    for (const [sel, X] of [['#oppCostUp', O], ['#myCostUp', P]]) { $(sel).textContent = `コスト+${X.costUp || 0}`; $(sel).classList.toggle('hidden', !X.costUp); }
     $('#oppBar').classList.toggle('turn', v.active === op && v.winner === null);
     $('#myBar').classList.toggle('turn', v.active === me && v.winner === null);
     renderConn();
@@ -570,7 +575,7 @@ function render() {
     hand.style.maxWidth = '';
     const metNow = new Set();
     P.hand.forEach((c, i) => {
-        const e = cardFace(c.id, { cost: true, extraKw: c.kw || [] });
+        const e = cardFace(c.id, { cost: true, extraKw: c.kw || [], costUp: c.cu || 0 });
         e.dataset.hand = c.uid;
         if (P.hand.length > 5 && i === perRow) hand.appendChild(el('div', 'break'));
         if (myTurn && c.uid in v.hints.play) e.classList.add('playable');
@@ -699,12 +704,13 @@ function onHandTap(c) {
         const P = v.players[v.me];
         if (v.winner !== null) why = null;
         else if (!v.hints) why = '自分のターンに出せる';
-        else if (d.cost > P.mana) why = `マナが足りない（あと${d.cost - P.mana}）`;
+        else if (d.cost + (c.cu || 0) > P.mana) why = `マナが足りない（あと${d.cost + (c.cu || 0) - P.mana}）${c.cu ? `。今はコスト+${c.cu}で${d.cost + c.cu}` : ''}`;
         else if (d.type === '人' && P.field.length >= (S.rules.fieldMax || 5)) why = '場がいっぱい';
         else why = '対象がいないので使えない';
     }
     showDetail(c.id, {
         extraKw: c.kw || [],
+        costUp: c.cu || 0,
         why,
         action: playable ? {
             label: S.cards[c.id].type === '術' ? '使う' : '出す',
@@ -849,7 +855,7 @@ function kwHelpHTML(kws) {
     return `<div class="kwhelp">${kws.map(k => `<div><b>${esc(k)}</b>${esc(S.kwHelp[k] || '')}</div>`).join('')}</div>`;
 }
 
-function showDetail(id, { unit = null, action = null, why = null, onClose = null, extraKw = [] } = {}) {
+function showDetail(id, { unit = null, action = null, why = null, onClose = null, extraKw = [], costUp = 0 } = {}) {
     const c = S.cards[id];
     S.sheetKind = 'detail';
     const kws = unit ? [...new Set([...unit.kw, ...c.keywords.filter(k => k === 'トリガー')])] : [...new Set([...c.keywords, ...extraKw])];
@@ -861,7 +867,7 @@ function showDetail(id, { unit = null, action = null, why = null, onClose = null
         <div class="slot"></div>
         <div class="info">
           <div class="title">${esc(c.name)}</div>
-          <div class="meta">コスト ${c.cost} ・ ${stats}${(c.tribes || []).length ? ` ・ タイプ ${esc(c.tribes.join('・'))}` : ''}</div>
+          <div class="meta">コスト ${costUp ? `${c.cost + costUp}（元は${c.cost}）` : c.cost} ・ ${stats}${(c.tribes || []).length ? ` ・ タイプ ${esc(c.tribes.join('・'))}` : ''}</div>
           <div class="fx">${effectsHTML(c) || '<span class="meta">効果なし</span>'}</div>
           ${xNote(c)}
           ${c.upgrade && S.view ? `<div class="meta">この試合で自分の場に出た人: 今 ${S.view.players[S.view.me].entered || 0}/${c.upgrade.n}体（${esc(cardName(c.upgrade.to))}になるまで）</div>` : ''}
@@ -875,10 +881,10 @@ function showDetail(id, { unit = null, action = null, why = null, onClose = null
         ${action ? `<button class="btn primary" data-a="go">${esc(action.label)}</button>` : ''}
         <button class="btn" data-a="close">${onClose ? 'もどる' : '閉じる'}</button>
       </div>`, b => {
-        b.querySelector('.slot').replaceWith(cardFace(id, { unit, big: true, extraKw }));
+        b.querySelector('.slot').replaceWith(cardFace(id, { unit, big: true, extraKw, costUp }));
         b.querySelector('[data-a=close]').onclick = () => { closeSheet(); if (onClose) onClose(); };
         if (action) b.querySelector('[data-a=go]').onclick = action.run;
-        wireCardLinks(b.querySelector('.fx'), () => showDetail(id, { unit, action, why, onClose, extraKw }));
+        wireCardLinks(b.querySelector('.fx'), () => showDetail(id, { unit, action, why, onClose, extraKw, costUp }));
     });
     S.sheetBack = onClose;
 }

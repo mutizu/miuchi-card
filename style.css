@@ -74,6 +74,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 }
 .pbar {
   display: flex; align-items: center; gap: 8px; padding: 7px 10px; overflow: hidden;
+  overflow-x: clip; overflow-y: visible; /* 横ははみ出さない。縦は「コスト+1」の印をバーの外に出す */
   background: var(--surface); border-bottom: 1px solid var(--line);
   font-size: 13px; min-height: 44px;
 }
@@ -143,6 +144,12 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .badge.hp { bottom: 13px; right: -6px; background: var(--hp); }
 .badge.hp.hurt { background: #fff; color: var(--hp); border-color: var(--hp); }
 .badge.up { box-shadow: 0 0 0 1px var(--ok); }
+.badge.cost.taxed { background: var(--hp); } /* 「手札のコスト+N」がかかっている */
+/* 手札のコスト+N の印。バーの幅を食わないよう、数字の下（自分のバーは上）に浮かせる */
+.pbar .stat, .pbar .mana { position: relative; }
+.pbar .costup { position: absolute; left: 50%; transform: translateX(-50%); z-index: 5; pointer-events: none; white-space: nowrap; font-size: 10px; font-weight: 800; color: #fff; background: var(--hp); border-radius: 8px; padding: 1px 6px; }
+.pbar.opp .costup { top: calc(100% + 5px); }
+.pbar.me .costup { bottom: calc(100% + 5px); }
 .kwtags { position: absolute; top: 3px; right: 3px; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; z-index: 2; }
 .kwtags span { font-size: 9px; background: rgba(31, 29, 26, .78); color: #fff; padding: 1px 4px; border-radius: 3px; }
 .spellmark { position: absolute; top: 3px; right: 3px; font-size: 9px; background: #4b5563; color: #fff; padding: 1px 4px; border-radius: 3px; z-index: 2; }

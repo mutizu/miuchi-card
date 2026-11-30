@@ -126,6 +126,15 @@ function findUnit(s, uid) {
     return null;
 }
 
+/** 手札のその1枚を出すのに要るマナ（「相手の手札のコストを+N」で上がっていれば足す） */
+function costOf(s, card) {
+    return Math.max(0, def(s, card.id).cost + (card.cu ? card.cu.n : 0));
+}
+/** 手札でコストが上がっている枚数ぶんの一番大きい上げ幅（画面の印用） */
+function handCostUp(p) {
+    return Math.max(0, ...p.hand.map(c => (c.cu ? c.cu.n : 0)));
+}
+
 /** 人が場に出たときの記録。p.entered は自分の場に出た人の数、p.fieldLog はその id（どちらも効果で出た写しを含む） */
 function noteEntered(s, p, u) {
     p.entered = (p.entered || 0) + 1;
@@ -214,6 +223,10 @@ function endTurn(s, pi) {
     for (const u of s.players[pi].field) {
         if (u.stunTill != null && s.players[pi].turns >= u.stunTill) delete u.stunTill;
     }
+    // 手札で上がっていたコストを、期限が来たら元に戻す
+    let back = 0;
+    for (const c of s.players[pi].hand) if (c.cu && s.players[pi].turns >= c.cu.till) { delete c.cu; back++; }
+    if (back) emit(s, { t: 'costUpEnd', side: pi, count: back });
     for (const u of s.players[pi].field.slice()) runTiming(s, u, 'ターン終了時');
     processDeaths(s);
     if (s.winner !== null) return;
@@ -421,6 +434,15 @@ function runAction(s, ctx, a) {
                 emit(s, { t: 'summon', side: ctx.side, unit: { ...u }, release: true });
                 break;
             }
+            case 'oppCostUp': {
+                // 今相手の手札にあるカード1枚ずつのコストを+N（2→3）。相手の次のターンが終わるまで（あとで引いたカードは上がらない）。
+                // 相手のターン中（トリガー）に使ったら、そのターンの残りと、相手の次のターンが終わるまで
+                const oi = other(ctx.side), o = s.players[oi];
+                const till = o.turns + 1;
+                for (const c of o.hand) c.cu = c.cu ? { n: c.cu.n + a.n, till: Math.max(c.cu.till, till) } : { n: a.n, till };
+                emit(s, { t: 'costUp', side: oi, n: a.n, count: o.hand.length });
+                break;
+            }
             case 'extraTurn':
                 // このターンが終わったら、もう一度自分のターン
                 p.extraTurns = (p.extraTurns || 0) + 1;
@@ -540,7 +562,7 @@ function playCard(s, pi, card, target, free, choice = null) {
     const p = s.players[pi];
     const d = def(s, card.id);
     p.hand = p.hand.filter(c => c.uid !== card.uid);
-    if (!free) p.mana -= d.cost;
+    if (!free) p.mana -= costOf(s, card);
     p.played = (p.played || 0) + 1;
     s.history.push(card.id);
     if (d.type === '人') {
@@ -562,7 +584,7 @@ function playCard(s, pi, card, target, free, choice = null) {
 function playProblem(s, pi, card, target, free, choice = null) {
     const p = s.players[pi];
     const d = def(s, card.id);
-    if (!free && d.cost > p.mana) return 'マナが足りない';
+    if (!free && costOf(s, card) > p.mana) return 'マナが足りない';
     if (d.type === '人' && p.field.length >= s.rules.fieldMax) return '場がいっぱい';
     if (d.modes && !(Number.isInteger(choice) && choice >= 0 && choice < d.modes.length)) return 'どれか選んで';
     const sel = targetSel(d, choice);
@@ -740,9 +762,9 @@ function viewFor(s, me) {
             deck: p.deck.length,
             grave: p.grave.slice(),
             exile: (p.exile || []).slice(),
-            hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id, kw: c.kw || [], up: !!c.up })) : p.hand.length,
+            hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id, kw: c.kw || [], up: !!c.up, cu: c.cu ? c.cu.n : 0 })) : p.hand.length,
             field: p.field.map(u => unitView(u, s)),
-            mana: p.mana, maxMana: p.maxMana, played: p.played || 0, entered: p.entered || 0, fieldLog: (p.fieldLog || []).slice(),
+            mana: p.mana, maxMana: p.maxMana, played: p.played || 0, entered: p.entered || 0, costUp: handCostUp(p), fieldLog: (p.fieldLog || []).slice(),
         })),
         pending: null,
         hints: null,
@@ -763,7 +785,7 @@ function viewFor(s, me) {
         const hints = { play: {}, attack: {} };
         for (const c of p.hand) {
             const d = def(s, c.id);
-            if (d.cost > p.mana) continue;
+            if (costOf(s, c) > p.mana) continue;
             if (d.type === '人' && p.field.length >= s.rules.fieldMax) continue;
             if (d.modes) {
                 const modes = modeHints(s, me, c, false);

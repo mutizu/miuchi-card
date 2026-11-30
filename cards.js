@@ -106,7 +106,8 @@ function parseSelector(str) {
 
 function parseAction(raw) {
     // 末尾の（かっこ書き）は説明として読み飛ばす
-    const s = norm(raw).replace(/Ｘ/g, 'X').replace(/[（(][^（()）]*[）)]$/, '').trim().replace(/する$/, '');
+    // 頭の「〜なので」は理由（ネタ）として読み飛ばす（カードの文には出る）
+    const s = norm(raw).replace(/Ｘ/g, 'X').replace(/[（(][^（()）]*[）)]$/, '').trim().replace(/する$/, '').replace(/^.+?なので/, '');
     let m;
     // 「〜をN回」「〜をX回」（X＝このターンに使ったカードの枚数）
     if ((m = s.match(/^(.+)を(\d+|X)回$/)) || (m = s.match(/^(.+?)\s*[×✕*](\d+|X)$/))) {
@@ -134,6 +135,8 @@ function parseAction(raw) {
     if ((m = s.match(/^相手の(?:シールド|縄張り)を(\d+)枚(?:削る|割る|ブレイク)$/))) return { op: 'breakOpp', n: +m[1] };
     if ((m = s.match(/^マナを(\d+)増やす$/))) return { op: 'mana', n: +m[1] };
     if (/^(追加ターンを行う|追加ターン|もう1ターン行う)$/.test(s)) return { op: 'extraTurn' };
+    // 「次の相手のターンの終了まで相手の手札全てはコストを+1」… 相手の次のターンが終わるまで、相手が出すカードのコストが上がる
+    if ((m = s.match(/^(?:次の相手のターン(?:の)?(?:終了|終わり)まで)?相手の手札(?:の)?(?:全て|すべて|全部)?(?:の|は)?(?:カードの)?コストを\+(\d+)$/))) return { op: 'oppCostUp', n: +m[1] };
     if (/^山札(の一番上|の上から1枚|から1枚)をタダで(出す|使う)$/.test(s)) return { op: 'castTop' };
     if ((m = s.match(/^相手の手札を(?:ランダムに)?(\d+)枚除外$/))) return { op: 'exileOpp', n: +m[1] };
 
