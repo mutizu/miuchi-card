@@ -299,6 +299,8 @@ function noteEvent(e, view) {
         case 'exile': line = `${W(e.side)}の手札から${R(e.id)}が除外された`; break;
         case 'addHand': line = `${W(e.side)}の手札に${R(e.id)}が加わった`; break;
         case 'buffHand': line = e.side === me && e.id ? `手札の${R(e.id)}が +${e.atk}/+${e.hp}` : null; break;
+        case 'draw': line = !e.search ? null : e.side === me && e.id ? `山札から${R(e.id)}を手札に加えた` : `${W(e.side)}が山札からカードを1枚手札に加えた`; break;
+        case 'searchMiss': line = `山札にタイプ「${esc(e.tribe)}」のカードが無かった`; break;
         case 'upgrade': line = null; break; // ログには出さない（手札で光るだけ）
         case 'costUp': line = e.count ? `${W(e.side)}の手札${e.count}枚のコストが+${e.n}（${W(e.side)}の次のターンが終わるまで）` : `${W(e.side)}の手札が無いので何も起きなかった`; break;
         case 'costUpEnd': line = `${W(e.side)}の手札のコストが元に戻った`; break;
@@ -455,6 +457,8 @@ async function playEvents(events, view, lines = []) {
             case 'exile': toast(e.side === me ? `手札の「${cardName(e.id)}」が除外された` : `相手の手札の「${cardName(e.id)}」を除外した`); await sleep(300); break;
             case 'upgrade': break; // 演出は描き直したあと手札の上で（シャン）
             case 'addHand': toast(e.side === me ? `「${cardName(e.id)}」が手札に加わった` : `相手の手札に「${cardName(e.id)}」が加わった`); await sleep(400); break;
+            case 'draw': if (e.search) { toast(e.side === me && e.id ? `山札から「${cardName(e.id)}」を手札に加えた` : '相手が山札からカードを1枚手札に加えた'); await sleep(400); } break;
+            case 'searchMiss': toast(`山札にタイプ「${e.tribe}」のカードが無かった`); await sleep(400); break;
             case 'toShield': toast(e.side === me ? 'シールドが1枚増えた' : '相手のシールドが1枚増えた'); await sleep(300); break;
         }
     }

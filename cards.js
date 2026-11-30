@@ -163,6 +163,8 @@ function parseAction(raw) {
     // リリースN … 自分の捨て札から、コストN以下の人を1体出す（コストの大きいものから。同じならランダム）
     // 「リアニメイトN」も同じ
     if ((m = s.match(/^(?:リリース|リアニメイト)(\d+)(?:を[1一]回(?:行う)?)?$/))) return { op: 'release', n: +m[1] };
+    // 「山札からタイプ「〇〇」のカードを1枚手札に加える」… そのタイプのカード（人も術も）からランダム。相手には何を加えたか見せない
+    if ((m = s.match(/^(?:山札|デッキ)から(?:の)?タイプ\s*[:：]?\s*「?(.+?)」?の(?:カード)?(?:を)?(\d+)枚(?:を)?手札に加える$/))) return { op: 'searchHand', tribe: norm(m[1]), n: +m[2] };
     // 山札から（コストN以下の）（キーワードを持つ）人を1体出す … 合うものからランダム。登場時は起きない
     if ((m = s.match(/^(?:山札|デッキ)から(?:コスト(\d+)以下の)?(?:(.+?)を持つ)?(?:人|フォロワー)を(?:([0-9]+)(?:体|枚))?(?:場に)?出す$/))) {
         const kw = m[2] ? norm(m[2]) : null;
@@ -455,6 +457,13 @@ function buildCards(csvText, hasImage = () => true) {
                 } else a.tokenId = hid;
                 continue;
             }
+            if (a.op === 'searchHand') {
+                if (!Object.values(cards).some(x => x.inDeck && (x.tribes || []).includes(a.tribe))) {
+                    const p = problems.find(p => p.id === c.id) || (problems.push({ id: c.id, name: c.name, line: c.line, errors: [] }), problems[problems.length - 1]);
+                    p.errors.push(`タイプ「${a.tribe}」のカードが cards.csv に無い（タイプの欄に書く）`);
+                }
+                continue;
+            }
             if (a.op !== 'summon') continue;
             const tid = cards[a.token] ? a.token : byName[a.token];
             if (!tid || cards[tid].type !== '人') {
@@ -532,7 +541,7 @@ function cpuThemes(built) {
             weight: c => {
                 if ((c.tribes || []).includes(t)) return 12;
                 if (c.xDef && c.xDef.match === t) return 4; // そのタイプを数えるカードは入りやすいくらい（芯にはしない）
-                const makes = cardOps(c).some(a => (a.op === 'summon' || a.op === 'addHand') && a.tokenId && (C(a.tokenId).tribes || []).includes(t));
+                const makes = cardOps(c).some(a => ((a.op === 'summon' || a.op === 'addHand') && a.tokenId && (C(a.tokenId).tribes || []).includes(t)) || (a.op === 'searchHand' && a.tribe === t));
                 return makes ? 6 : 1 + starterBonus(c);
             },
         });

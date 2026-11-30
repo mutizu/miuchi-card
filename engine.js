@@ -361,7 +361,7 @@ function damage(s, u, n, src) {
     emit(s, { t: 'damage', uid: u.uid, n, hp: hpLeft(u), src });
 }
 
-const CREATES = new Set(['summon', 'addHand', 'reviveSelf', 'release', 'copySelf']);
+const CREATES = new Set(['summon', 'addHand', 'reviveSelf', 'release', 'copySelf', 'searchHand']);
 
 function runEffect(s, ctx, eff) {
     ctx = { ...ctx, summoned: ctx.it ? [ctx.it] : [], added: [] }; // 「出した人」「それ」はその効果の中で出した人・加えたカードだけ（味方登場時は出てきた人）
@@ -473,6 +473,17 @@ function runAction(s, ctx, a) {
                 allyEntered(s, p, u);
                 break;
             }
+            case 'searchHand':
+                // 山札から、そのタイプのカードをランダムに手札へ。引いたのと同じく相手には中身を見せない
+                for (let k = 0; k < a.n; k++) {
+                    const pool = p.deck.filter(id => (def(s, id).tribes || []).includes(a.tribe));
+                    if (!pool.length) { emit(s, { t: 'searchMiss', side: ctx.side, tribe: a.tribe }); break; }
+                    const id = pool[Math.floor(s.rng() * pool.length)];
+                    p.deck.splice(p.deck.indexOf(id), 1);
+                    const card = addToHand(s, ctx.side, id, 'deck');
+                    if (card) { (ctx.added = ctx.added || []).push(card); emit(s, { t: 'draw', side: ctx.side, id, uid: card.uid, secret: true, search: true }); }
+                }
+                break;
             case 'tutor': {
                 // 自分の山札から、条件（コストN以下・キーワード）に合う人をランダムに出す。登場時は起きない
                 for (let k = 0; k < a.n; k++) {
