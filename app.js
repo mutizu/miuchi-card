@@ -66,13 +66,17 @@ function toast(msg, ms = 1800) {
 }
 
 function openSheet(html, onMount) {
+    S.sheetBack = null; // 外側をタップして閉じたときに戻る先（カードの詳しい画面から別のカードへ飛んだとき）
     $('#sheetBody').innerHTML = html;
     $('#sheet').classList.remove('hidden');
     if (onMount) onMount($('#sheetBody'));
 }
-function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheetBody').innerHTML = ''; S.sheetKind = null; }
+function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheetBody').innerHTML = ''; S.sheetKind = null; S.sheetBack = null; }
 $('#sheet').addEventListener('click', e => {
-    if (e.target.id === 'sheet' && !['pending', 'result', 'modes'].includes(S.sheetKind)) closeSheet();
+    if (e.target.id !== 'sheet' || ['pending', 'result', 'modes'].includes(S.sheetKind)) return;
+    const back = S.sheetBack;
+    closeSheet();
+    if (back) back();
 });
 
 // ============================================================
@@ -796,8 +800,18 @@ $('#btnMenu').onclick = () => {
 // ============================================================
 
 function effectsHTML(c) {
-    const parts = c.effects.map(e => `<div>${e.name ? `<b>【${esc(e.name)}】</b>` : ''}${esc(e.text)}</div>`);
+    const parts = c.effects.map(e => `<div>${e.name ? `<b>【${esc(e.name)}】</b>` : ''}${fxText(e.text, c.id)}</div>`);
     return parts.join('');
+}
+/** 効果の文。「名前」がカードの名前なら、押すとそのカードを見られるボタンにする（そのカード自身はしない） */
+function fxText(text, selfId) {
+    const byName = {};
+    for (const x of Object.values(S.cards)) if (!(x.name in byName)) byName[x.name] = x.id;
+    return text.split(/(「[^」]+」)/).map(part => {
+        const m = part.match(/^「([^」]+)」$/);
+        const id = m && byName[m[1]];
+        return id && id !== selfId ? `<button class="cardlink" data-id="${esc(id)}">${esc(part)}</button>` : esc(part);
+    }).join('');
 }
 
 /** X の入ったカードに、X の意味と今の値を添える */
@@ -864,7 +878,9 @@ function showDetail(id, { unit = null, action = null, why = null, onClose = null
         b.querySelector('.slot').replaceWith(cardFace(id, { unit, big: true, extraKw }));
         b.querySelector('[data-a=close]').onclick = () => { closeSheet(); if (onClose) onClose(); };
         if (action) b.querySelector('[data-a=go]').onclick = action.run;
+        wireCardLinks(b.querySelector('.fx'), () => showDetail(id, { unit, action, why, onClose, extraKw }));
     });
+    S.sheetBack = onClose;
 }
 
 function showPending() {
@@ -889,6 +905,7 @@ function showPending() {
         ${p.canPlay && p.forced ? '' : '<button class="btn" data-a="keep">手札に入れる</button>'}
       </div>`, b => {
         b.querySelector('.slot').replaceWith(cardFace(p.id, { big: true }));
+        wireCardLinks(b.querySelector('.fx'), showPending);
         const keep = b.querySelector('[data-a=keep]');
         if (keep) keep.onclick = () => { closeSheet(); act({ type: 'tobidasu', play: false }); };
         const go = b.querySelector('[data-a=go]');
