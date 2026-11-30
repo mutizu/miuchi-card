@@ -194,8 +194,10 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .kwhelp b { margin-right: 6px; }
 .why { color: var(--sub); font-size: 13px; text-align: center; }
 
-.cardgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.cardgrid .cell { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; display: flex; gap: 8px; }
+/* 一覧: 字の欄が細くならないよう1枚ぶんの幅を広めに（スマホは1列、広い画面は2列）。カードは縦に伸ばさない */
+.cardgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.cardgrid .cell { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; display: flex; gap: 10px; align-items: flex-start; }
+.cardgrid .cell > div:last-child { flex: 1; min-width: 0; }
 .cardgrid .cell .card { --cw: 58px; width: 58px; cursor: default; }
 .cardgrid .cell .badge { min-width: 18px; height: 18px; font-size: 11px; border-width: 1px; }
 .cardgrid .cell .t { font-weight: 700; font-size: 13px; }
