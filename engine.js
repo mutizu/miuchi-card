@@ -130,6 +130,13 @@ function findUnit(s, uid) {
 function costOf(s, card) {
     return Math.max(0, def(s, card.id).cost + (card.cu ? card.cu.n : 0));
 }
+/** エンハンス: 使うときにマナがN以上あれば、自動でNマナ払って強い方の効果になる。払うマナ（使えないなら 0） */
+function enhanceCost(s, p, card) {
+    const d = def(s, card.id);
+    if (!d.enhance) return 0;
+    const n = d.enhance.n + (card.cu ? card.cu.n : 0);
+    return n > costOf(s, card) && p.mana >= n ? n : 0;
+}
 /** 手札でコストが上がっている枚数ぶんの一番大きい上げ幅（画面の印用） */
 function handCostUp(p) {
     return Math.max(0, ...p.hand.map(c => (c.cu ? c.cu.n : 0)));
@@ -354,7 +361,7 @@ function damage(s, u, n, src) {
     emit(s, { t: 'damage', uid: u.uid, n, hp: hpLeft(u), src });
 }
 
-const CREATES = new Set(['summon', 'addHand', 'reviveSelf', 'release']);
+const CREATES = new Set(['summon', 'addHand', 'reviveSelf', 'release', 'copySelf']);
 
 function runEffect(s, ctx, eff) {
     ctx = { ...ctx, summoned: ctx.it ? [ctx.it] : [], added: [] }; // 「出した人」「それ」はその効果の中で出した人・加えたカードだけ（味方登場時は出てきた人）
@@ -500,6 +507,22 @@ function runAction(s, ctx, a) {
                 p.extraTurns = (p.extraTurns || 0) + 1;
                 emit(s, { t: 'extraturnReady', side: ctx.side });
                 break;
+            case 'copySelf': {
+                // 「これのコピーを出す」: 場にいるこの人と同じ攻撃・体力・能力の写し。写しの登場時は起きない。倒れたら消える
+                const src = findUnit(s, ctx.selfUid);
+                if (!src) break;
+                for (let i = 0; i < (a.n || 1); i++) {
+                    if (p.field.length >= s.rules.fieldMax) break;
+                    const u = makeUnit(s, ctx.side, src.id);
+                    u.atk = src.atk; u.hp = src.hp; u.kw = [...src.kw]; u.token = true;
+                    p.field.push(u);
+                    noteEntered(s, p, u);
+                    (ctx.summoned = ctx.summoned || []).push(u);
+                    emit(s, { t: 'summon', side: ctx.side, unit: { ...u } });
+                    allyEntered(s, p, u);
+                }
+                break;
+            }
             case 'summon':
                 for (let i = 0; i < a.n; i++) {
                     if (!a.tokenId || p.field.length >= s.rules.fieldMax) break;
@@ -574,6 +597,21 @@ function runTiming(s, unit, timing, target = null, choice = null) {
     }
 }
 
+/** 自分の人が倒れた: 手札の「手札で働く：自分の人が破壊されたとき」を起こす（手札のその札が育つ。相手には見せない） */
+function handAllyDied(s, u) {
+    const p = s.players[u.owner];
+    for (const c of p.hand) {
+        for (const eff of def(s, c.id).effects) {
+            if (eff.timing !== '手札味方破壊時') continue;
+            for (const a of eff.actions) {
+                if (a.op !== 'handBuff') continue;
+                c.ba = (c.ba || 0) + a.atk; c.bh = (c.bh || 0) + a.hp;
+                emit(s, { t: 'buffHand', side: u.owner, uid: c.uid, id: c.id, atk: a.atk, hp: a.hp, secret: true });
+            }
+        }
+    }
+}
+
 /** 体力0以下・破壊印のついた人を場から除く。退場時の連鎖が尽きるまで回す */
 function processDeaths(s) {
     for (let guard = 0; guard < 50; guard++) {
@@ -592,6 +630,7 @@ function processDeaths(s) {
         for (const u of dead) {
             if (u.combat && s.rules.battleDeathBreaks) breakTerritory(s, u.owner, 1, 'battle');
             if (!u.vanished) runTiming(s, u, '退場時');
+            if (!u.vanished) handAllyDied(s, u);
             // 効果で付いたラストワード（分身）: 同じカードの写しを1体出す。写しは分身を持たない
             if (!u.vanished && !u.noLastWord && u.extraLW) {
                 for (const lw of u.extraLW) {
@@ -634,21 +673,25 @@ function attackTargets(s, u) {
 function playCard(s, pi, card, target, free, choice = null) {
     const p = s.players[pi];
     const d = def(s, card.id);
+    const enh = free ? 0 : enhanceCost(s, p, card);
     p.hand = p.hand.filter(c => c.uid !== card.uid);
-    if (!free) p.mana -= costOf(s, card);
+    if (!free) p.mana -= enh || costOf(s, card);
     p.played = (p.played || 0) + 1;
     s.history.push(card.id);
     if (d.type === '人') {
         const u = makeUnit(s, pi, card.id, card.uid);
         for (const k of card.kw || []) if (!hasKw(u, k)) u.kw.push(k); // 手札で付いた能力
+        u.atk += card.ba || 0; u.hp += card.bh || 0; // 手札で育ったぶん
         p.field.push(u);
         noteEntered(s, p, u);
-        emit(s, { t: 'play', side: pi, id: card.id, uid: card.uid, free: !!free, unit: { ...u } });
+        emit(s, { t: 'play', side: pi, id: card.id, uid: card.uid, free: !!free, enh: !!enh, unit: { ...u } });
         allyEntered(s, p, u);
-        runTiming(s, u, '登場時', target, choice);
+        if (enh) {
+            for (const eff of d.enhance.effects) if (eff.timing === '登場時') runEffect(s, { side: pi, selfUid: u.uid, cardId: u.id, selfToken: !!u.token, target, choice }, eff);
+        } else runTiming(s, u, '登場時', target, choice);
     } else {
-        emit(s, { t: 'play', side: pi, id: card.id, uid: card.uid, free: !!free });
-        for (const eff of d.effects) runEffect(s, { side: pi, selfUid: null, cardId: card.id, target, choice }, eff);
+        emit(s, { t: 'play', side: pi, id: card.id, uid: card.uid, free: !!free, enh: !!enh });
+        for (const eff of (enh ? d.enhance.effects : d.effects)) runEffect(s, { side: pi, selfUid: null, cardId: card.id, target, choice }, eff);
         p.grave.push(card.id);
     }
     processDeaths(s);
@@ -836,7 +879,7 @@ function viewFor(s, me) {
             deck: p.deck.length,
             grave: p.grave.slice(),
             exile: (p.exile || []).slice(),
-            hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id, kw: c.kw || [], up: !!c.up, cu: c.cu ? c.cu.n : 0 })) : p.hand.length,
+            hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id, kw: c.kw || [], up: !!c.up, cu: c.cu ? c.cu.n : 0, enh: i === s.active ? enhanceCost(s, p, c) : 0, ba: c.ba || 0, bh: c.bh || 0 })) : p.hand.length,
             field: p.field.map(u => unitView(u, s)),
             mana: p.mana, maxMana: p.maxMana, played: p.played || 0, entered: p.entered || 0, costUp: handCostUp(p), fieldLog: (p.fieldLog || []).slice(),
         })),
@@ -903,7 +946,8 @@ function modeHints(s, me, card, free) {
 
 /** その座席に見せてよい形にイベントを削る */
 function eventsFor(events, me) {
-    return events.map(e => {
+    // 相手の手札の札が育ったことは、あったことごと見せない
+    return events.filter(e => !(e.t === 'buffHand' && e.side !== me)).map(e => {
         if (e.secret && e.side !== me) {
             const { id, uid, from, ...rest } = e;
             return rest;

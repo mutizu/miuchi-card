@@ -146,6 +146,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .badge.hp.hurt { background: #fff; color: var(--hp); border-color: var(--hp); }
 .badge.up { box-shadow: 0 0 0 1px var(--ok); }
 .badge.cost.taxed { background: var(--hp); } /* 「手札のコスト+N」がかかっている */
+.badge.cost.enh { background: #c98a12; } /* エンハンスで払う数 */
 /* 手札のコスト+N の印。バーの幅を食わないよう、数字の下（自分のバーは上）に浮かせる */
 .pbar .stat, .pbar .mana { position: relative; }
 .pbar .costup { position: absolute; left: 50%; transform: translateX(-50%); z-index: 5; pointer-events: none; white-space: nowrap; font-size: 10px; font-weight: 800; color: #fff; background: var(--hp); border-radius: 8px; padding: 1px 6px; }

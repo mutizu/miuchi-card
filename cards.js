@@ -28,7 +28,9 @@ const KEYWORD_HELP = {
     '威圧': '相手の人はこの人を攻撃できない（術や効果は当たる。守護も持っていたら威圧が優先で、壁にならない）',
 };
 // 「ラストワード」（倒れたとき）は中では '退場時' として扱う。CSV はどちらで書いても読める
-const TIMINGS = ['登場時', 'ラストワード', '退場時', '攻撃時', 'ターン終了時', '味方登場時'];
+const TIMINGS = ['登場時', 'ラストワード', '退場時', '攻撃時', 'ターン終了時', '味方登場時', '手札味方破壊時'];
+// 「手札で働く：自分の人が破壊されたとき：〜」… 手札にある間、自分の人が倒れるたびに起きる（今は「これを+1/+1する」だけ）
+const HAND_ALLY_DIE = /^手札で働く\s*[:、,]?\s*自分の(?:他の)?(?:人|フォロワー)が(?:破壊され|倒れ|やられ)(?:た|る)(?:とき|時|たび)(?:に)?(?:\s*[:、,]\s*|(?=これ|この))/;
 // 「自分の他の人が場に出たとき：」… これが場にいる間、自分の場に他の人が出るたびに起きる。出た人が「それ」
 const ALLY_ENTER = /^自分の(?:他の)?(?:人|フォロワー)が(?:場に)?出(?:た|る)(?:とき|時|たび)(?:に)?(?:\s*[:、,]\s*|(?=それ))/;
 
@@ -150,6 +152,8 @@ function parseAction(raw) {
     }
     // ラストワードで自分を場に戻す・戻した人からラストワードを消す
     if (/^(?:これ|この人)を場に(?:出す|戻す)$/.test(s)) return { op: 'reviveSelf' };
+    // 「これのコピー1枚を出す」… 場に出たこの人と同じ攻撃・体力・能力の写しを出す（写しの登場時は起きない。倒れたら消える）
+    if ((m = s.match(/^(?:これ|この人)の(?:コピー|写し)(?:を)?(?:(\d+)(?:枚|体))?を?(?:自分の)?(?:場に)?出す$/))) return { op: 'copySelf', n: m[1] ? +m[1] : 1 };
     if (/^それ(?:は|の)ラストワードを失う$/.test(s)) return { op: 'loseLastWord' };
     if ((m = s.match(/^カードを(\d+)枚引く$/))) return { op: 'draw', n: +m[1] };
     if ((m = s.match(/^(?:手札に)?「(.+?)」を(?:(\d+)枚)?手札に加える$/)) || (m = s.match(/^手札に「(.+?)」を?(?:(\d+)枚)?加える$/))) return { op: 'addHand', token: m[1], n: m[2] ? +m[2] : 1 };
@@ -244,10 +248,18 @@ function parseEffects(text, type, errors) {
         effects.push({ name: b.name, timing: b.timing || '使用時', actions: [], modes, text: shown });
     };
 
+    const baseSentences = []; // エンハンスより前の文（「AではなくB」の置き換え元）
     for (const sentence of sentences) {
         if (block) { addModeText(norm(sentence)); continue; }
         let body = norm(sentence);
         let name = null, timing = null, m;
+        // 「エンハンスN：〜」… 使うときにマナがN以上あれば、Nマナ払ってこっちの効果になる（術だけ）。後ろの文もエンハンスの中身
+        if (effects.enhance) { effects.enhance.body += '。' + body; effects.enhance.text += '。' + sentence; continue; }
+        if ((m = body.match(/^エンハンス\s*(\d+)\s*[:：]\s*(.+)$/))) {
+            effects.enhance = { n: +m[1], body: m[2].trim(), text: sentence };
+            continue;
+        }
+        baseSentences.push(sentence);
         // 「この試合で自分の場に出た人がN体以上なら「〇〇」になる」… 手札にあるうちに別のカードに変わる（効果ではない）
         if ((m = body.match(/^この試合(?:中)?(?:に|で)?自分の場に出た人が(\d+)体以上(?:の時|のとき|なら)?(?:これは)?「(.+?)」になる$/))) {
             effects.upgrade = { kind: 'myEntered', n: +m[1], to: m[2], text: sentence };
@@ -265,6 +277,14 @@ function parseEffects(text, type, errors) {
             continue;
         }
         if ((m = body.match(/^【(.+?)】\s*/))) { name = m[1]; body = body.slice(m[0].length); }
+        if ((m = body.match(HAND_ALLY_DIE))) {
+            timing = '手札味方破壊時'; body = body.slice(m[0].length);
+            const mm = body.match(/^(?:これ|この(?:カード|人))(?:を|は)\+?(\d+)\/\+?(\d+)(?:する)?$/);
+            if (type !== '人' || !mm) { errors.push(`「${sentence}」: 手札で働く効果は、今は人の「これを+1/+1する」だけ`); continue; }
+            effects.push({ name, timing, actions: [{ op: 'handBuff', atk: +mm[1], hp: +mm[2] }], text: sentence });
+            lastTiming = timing;
+            continue;
+        }
         if ((m = body.match(ALLY_ENTER))) { timing = '味方登場時'; body = body.slice(m[0].length); }
         else if ((m = body.match(/^([^:]+?):\s*/)) && TIMINGS.includes(m[1])) { timing = m[1]; body = body.slice(m[0].length); }
         if (timing === 'ラストワード') timing = '退場時';
@@ -311,6 +331,21 @@ function parseEffects(text, type, errors) {
         effects.push({ name, timing: timing || '使用時', actions, text: sentence });
     }
     closeBlock();
+    if (effects.enhance) {
+        const en = effects.enhance;
+        // 「2体ではなく4体」… 元の効果の文の「2体」を「4体」に置き換えたものがエンハンスの効果
+        // それ以外は、元の効果に加えて起きる（人なら登場時に）
+        const mm = en.body.match(/^(.+?)ではなく(.+?)$/);
+        const base = baseSentences.join('。');
+        if (mm) {
+            if (!base.includes(mm[1])) errors.push(`「${en.text}」: 元の効果に「${mm[1]}」が無い`);
+            en.effects = parseEffects(base.split(mm[1]).join(mm[2]), type, errors);
+        } else {
+            const extra = parseEffects(type === '人' && !/^(?:【.+?】)?[^:]+:/.test(en.body) ? '登場時:' + en.body : en.body, type, errors);
+            if (!extra.length) errors.push(`「${en.text}」: エンハンスの効果が読めない`);
+            en.effects = [...effects, ...extra];
+        }
+    }
     return effects;
 }
 
@@ -366,6 +401,7 @@ function buildCards(csvText, hasImage = () => true) {
         def.effects = parseEffects(def.effectText, type, errors);
         def.xDef = def.effects.xDef || null;
         def.upgrade = def.effects.upgrade || null;
+        def.enhance = def.effects.enhance ? { n: def.effects.enhance.n, effects: def.effects.enhance.effects, text: def.effects.enhance.text } : null;
 
         // 選ぶ対象は1枚に1種類まで（2種類あると、どれを何に使うか画面で伝えられない）。
         // 同じ言い回しを2回書いたら同じ人に効く（「自分の人1体を+0/+3、自分の人1体に守護を与える」）
@@ -408,7 +444,7 @@ function buildCards(csvText, hasImage = () => true) {
         } else c.upgrade.toId = uid;
     }
     for (const c of Object.values(cards)) {
-        for (const e of c.effects) for (const a0 of (e.modes ? e.modes.flatMap(md => md.actions) : e.actions)) {
+        for (const e of [...c.effects, ...(c.enhance ? c.enhance.effects : [])]) for (const a0 of (e.modes ? e.modes.flatMap(md => md.actions) : e.actions)) {
             const a = a0.op === 'ifX' ? a0.inner : a0;
             if (a.op === 'addHand') {
                 const hid = cards[a.token] ? a.token : byName[a.token];
@@ -536,7 +572,8 @@ function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(
     for (const c of Object.values(cards)) {
         out[c.id] = {
             id: c.id, name: c.name, type: c.type, cost: c.cost, atk: c.atk, hp: c.hp,
-            keywords: c.keywords, tribes: c.tribes || [], effects: [...(c.xDef ? [{ name: null, text: c.xDef.text }] : []), ...c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') })), ...(c.upgrade ? [{ name: null, text: c.upgrade.text }] : [])],
+            keywords: c.keywords, tribes: c.tribes || [], effects: [...(c.xDef ? [{ name: null, text: c.xDef.text }] : []), ...c.effects.map(e => ({ name: e.name, text: e.text.replace(/^【.+?】\s*/, '') })), ...(c.upgrade ? [{ name: null, text: c.upgrade.text }] : []), ...(c.enhance ? [{ name: null, text: c.enhance.text }] : [])],
+            enhance: c.enhance ? { n: c.enhance.n } : null,
             quote: c.quote, image: c.image ? imageUrl(c.image) : null,
             inDeck: c.inDeck, target: c.target ? c.target.phrase : null, targetCount: c.target ? (c.target.n || 1) : 0,
             xDef: c.xDef ? { kind: c.xDef.kind, match: c.xDef.match || null, text: c.xDef.text } : null,

@@ -290,7 +290,7 @@ function noteEvent(e, view) {
         case 'turn': line = { turn: true, text: `${W(e.side)}のターン` }; break;
         case 'play': {
             const c = S.cards[e.id];
-            line = `${W(e.side)}が${R(e.id)}を${c && c.type === '術' ? '使った' : '出した'}${e.free ? '（タダ）' : ''}`;
+            line = `${W(e.side)}が${R(e.id)}を${c && c.type === '術' ? '使った' : '出した'}${e.free ? '（タダ）' : ''}${e.enh ? '（エンハンス）' : ''}`;
             break;
         }
         case 'tobidasu': line = e.source === 'castTop' ? null : `トリガー！ ${W(e.side)}の${R(e.id)}`; break;
@@ -298,6 +298,7 @@ function noteEvent(e, view) {
         case 'extraturn': line = { turn: true, text: `${W(e.side)}の追加ターン` }; break;
         case 'exile': line = `${W(e.side)}の手札から${R(e.id)}が除外された`; break;
         case 'addHand': line = `${W(e.side)}の手札に${R(e.id)}が加わった`; break;
+        case 'buffHand': line = e.side === me && e.id ? `手札の${R(e.id)}が +${e.atk}/+${e.hp}` : null; break;
         case 'upgrade': line = null; break; // ログには出さない（手札で光るだけ）
         case 'costUp': line = e.count ? `${W(e.side)}の手札${e.count}枚のコストが+${e.n}（${W(e.side)}の次のターンが終わるまで）` : `${W(e.side)}の手札が無いので何も起きなかった`; break;
         case 'costUpEnd': line = `${W(e.side)}の手札のコストが元に戻った`; break;
@@ -388,8 +389,8 @@ async function playEvents(events, view, lines = []) {
                 await banner(e.side === me ? 'あなたのターン' : `${view.players[e.side].name}のターン`, e.side === me ? 'mine' : '');
                 break;
             case 'play':
-                if (e.side !== me) await popupCard(e.id, `${view.players[e.side].name}が${S.cards[e.id]?.type === '術' ? '使った' : '出した'}`, 1100);
-                else if (S.cards[e.id]?.type === '術') await popupCard(e.id, null, 650);
+                if (e.side !== me) await popupCard(e.id, `${view.players[e.side].name}が${S.cards[e.id]?.type === '術' ? '使った' : '出した'}${e.enh ? '（エンハンス！）' : ''}`, 1100);
+                else if (S.cards[e.id]?.type === '術') await popupCard(e.id, e.enh ? 'エンハンス！' : null, 650);
                 break;
             case 'tobidasu':
                 if (e.source !== 'castTop') await banner('トリガー！', 'tobi', 650);
@@ -433,6 +434,7 @@ async function playEvents(events, view, lines = []) {
             case 'heal': floatAt(uidEl(e.uid), `+${e.n}`, 'heal'); await sleep(150); break;
             case 'buff': floatAt(uidEl(e.uid), `${e.da >= 0 ? '+' : ''}${e.da}/${e.dh >= 0 ? '+' : ''}${e.dh}`, 'heal'); await sleep(150); break;
             case 'grant': floatAt(uidEl(e.uid), e.kw, 'name'); await sleep(150); break;
+            case 'buffHand': if (e.side === me && e.uid) { floatAt(document.querySelector(`#hand [data-hand="${e.uid}"]`), `+${e.atk}/+${e.hp}`, 'name'); await sleep(200); } break;
             case 'stun': floatAt(uidEl(e.uid), '攻撃不能', 'name'); await sleep(150); break;
             case 'costUp': if (e.count) { floatAt(sideBar(e.side), `手札コスト+${e.n}`, 'name'); await sleep(300); } break;
             case 'destroy':
@@ -482,7 +484,7 @@ const SHIELD_SVG = `<svg viewBox="0 0 24 26" aria-hidden="true"><defs><linearGra
     + `<path d="M12 1.2 L22.3 4.8 V12.2 C22.3 18.4 17.6 22.8 12 24.8 C6.4 22.8 1.7 18.4 1.7 12.2 V4.8 Z" fill="url(#shg)" stroke="#fff" stroke-width="1.6"/>`
     + `<path d="M12 4.4 L19.2 6.9 V12.3 C19.2 16.7 16 19.9 12 21.5 C8 19.9 4.8 16.7 4.8 12.3 V6.9 Z" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1"/></svg>`;
 
-function cardFace(id, { unit = null, cost = false, big = false, extraKw = [], costUp = 0 } = {}) {
+function cardFace(id, { unit = null, cost = false, big = false, extraKw = [], costUp = 0, buff = null } = {}) {
     const c = S.cards[id] || { name: '？', type: '人', atk: 0, hp: 0, keywords: [] };
     const e = el('div', unit ? 'unit' : 'card');
     const art = el('div', 'art'); art.style.backgroundImage = artFor(id);
@@ -495,10 +497,11 @@ function cardFace(id, { unit = null, cost = false, big = false, extraKw = [], co
     e.appendChild(strip);
     if (cost || big || !unit) e.appendChild(el('div', 'badge cost' + (costUp ? ' taxed' : ''), Math.max(0, c.cost + costUp)));
     if (c.type === '人') {
-        const atk = unit ? unit.atk : c.atk;
-        const hp = unit ? unit.hp - unit.dmg : c.hp;
-        const a = el('div', 'badge atk' + (unit && atk > c.atk ? ' up' : ''), atk);
-        const h = el('div', 'badge hp' + (unit && unit.dmg > 0 ? ' hurt' : '') + (unit && unit.hp > c.hp ? ' up' : ''), hp);
+        // 手札で育った札（buff）は、その分を足して緑で見せる
+        const atk = unit ? unit.atk : c.atk + (buff ? buff.atk : 0);
+        const hp = unit ? unit.hp - unit.dmg : c.hp + (buff ? buff.hp : 0);
+        const a = el('div', 'badge atk' + (atk > c.atk ? ' up' : ''), atk);
+        const h = el('div', 'badge hp' + (unit && unit.dmg > 0 ? ' hurt' : '') + ((unit ? unit.hp : hp) > c.hp ? ' up' : ''), hp);
         e.append(a, h);
         const kws = unit ? [...unit.kw, ...(unit.stun ? ['攻撃不能'] : []), ...(unit.noLW ? ['ラストワード無し'] : []), ...(unit.clone ? ['分身'] : [])] : [...new Set([...c.keywords, ...extraKw])];
         // 守護は文字の札でなく、上に盾のマークを出す（シャドバのように一目でわかるように）。場では文字の札は出さない
@@ -586,8 +589,14 @@ function render() {
     hand.style.maxWidth = '';
     const metNow = new Set();
     P.hand.forEach((c, i) => {
-        const e = cardFace(c.id, { cost: true, extraKw: c.kw || [], costUp: c.cu || 0 });
+        const e = cardFace(c.id, { cost: true, extraKw: c.kw || [], costUp: c.cu || 0, buff: c.ba || c.bh ? { atk: c.ba || 0, hp: c.bh || 0 } : null });
         e.dataset.hand = c.uid;
+        // エンハンスできる手札: コストの丸をエンハンスで払う数にして、札を出す
+        if (myTurn && c.enh) {
+            const b = e.querySelector('.badge.cost');
+            if (b) { b.textContent = c.enh; b.classList.add('enh'); }
+            e.appendChild(el('div', 'xtag', 'エンハンス'));
+        }
         if (P.hand.length > 5 && i === perRow) hand.appendChild(el('div', 'break'));
         if (myTurn && c.uid in v.hints.play) e.classList.add('playable');
         if (!S.cards[c.id]?.inDeck) e.classList.add('bonus');
@@ -634,8 +643,11 @@ function render() {
     }
     if (S.sheetKind === 'result') closeSheet();
     if (v.pending && v.pending.type === 'tobidasu') {
-        if (!S.sel && S.sheetKind !== 'pending' && S.sheetKind !== 'modes') showPending();
-    } else if (S.sheetKind === 'pending') closeSheet();
+        if (!S.sel && !S.peek && S.sheetKind !== 'pending' && S.sheetKind !== 'modes') showPending();
+    } else {
+        S.peek = false;
+        if (S.sheetKind === 'pending') closeSheet();
+    }
 }
 
 function renderSelection() {
@@ -649,6 +661,15 @@ function renderSelection() {
         if (v.winner === null && v.pending && v.pending.type === 'wait') {
             hint.className = 'hint on';
             hint.textContent = '相手が選んでいます…';
+        }
+        // トリガーの途中で「盤面を見る」を押した: 選ぶ画面は閉じて、ここから戻れるようにする
+        if (v.winner === null && v.pending && v.pending.type === 'tobidasu' && S.peek) {
+            hint.className = 'hint on';
+            const c = S.cards[v.pending.id];
+            hint.appendChild(el('span', '', `${v.pending.source === 'castTop' ? '山札から' : 'トリガー'}「${esc(c.name)}」<small>盤面を見ています</small>`));
+            const back = el('button', 'btn primary', '選ぶ');
+            back.onclick = () => { S.peek = false; renderSelection(); showPending(); };
+            hint.appendChild(back);
         }
         return;
     }
@@ -720,11 +741,12 @@ function onHandTap(c) {
         else why = '対象がいないので使えない';
     }
     showDetail(c.id, {
+        buff: c.ba || c.bh ? { atk: c.ba || 0, hp: c.bh || 0 } : null,
         extraKw: c.kw || [],
         costUp: c.cu || 0,
         why,
         action: playable ? {
-            label: S.cards[c.id].type === '術' ? '使う' : '出す',
+            label: c.enh ? `エンハンスで${S.cards[c.id].type === '術' ? '使う' : '出す'}（${c.enh}マナ）` : S.cards[c.id].type === '術' ? '使う' : '出す',
             run: () => {
                 closeSheet();
                 const t = v.hints.play[c.uid];
@@ -842,7 +864,7 @@ function fxText(text, selfId) {
 /** X の入ったカードに、X の意味と今の値を添える */
 /** 手札のカードが条件を満たしているか（変わったカード、または「Xが N 以上なら」の一番小さい N に届いた） */
 function conditionMet(c) {
-    if (c.up) return true;
+    if (c.up || c.enh) return true;
     const mins = S.cards[c.id]?.xMins;
     if (!mins || !mins.length) return false;
     const x = xNow(c.id);
@@ -867,6 +889,8 @@ const TERM_HELP = [
     ['リリース', '（リリース2なら）自分の捨て札から、コストが2以下の人を1体場に出す。コストの大きい人から選ばれる（同じならランダム）。出しても登場時は起きない'],
     ['リアニメイト', 'リリースと同じ。（リアニメイト5なら）自分の捨て札から、コストが5以下の人を1体場に出す。コストの大きい人から選ばれる（同じならランダム）。出しても登場時は起きない'],
     ['ラストワード', 'この人が倒れたときに起きる'],
+    ['エンハンス', '（エンハンス3なら）使うときにマナが3以上あれば、自動で3マナ払って強い方の効果になる。手札で光って、コストの丸がエンハンスの数になる'],
+    ['手札で働く', '手札にある間だけ働く効果。場に出したら、育ったぶんの攻撃・体力のまま出る'],
     ['除外', '捨て札にも行かずに、その試合から消える（消えたカードは両方に見える）'],
     ['消滅', '場から消える。ラストワードは起きず、捨て札にも行かない（除外に入る）'],
     ['それ', '「それに」「それは」の「それ」は、直前に場に出した人・手札に加えたカード'],
@@ -883,12 +907,12 @@ function kwHelpHTML(kws, terms = []) {
     return `<div class="kwhelp">${kws.map(k => `<div><b>${esc(k)}</b>${esc(S.kwHelp[k] || '')}</div>`).join('')}${terms.map(([t, h]) => `<div><b>${esc(t)}</b>${esc(h)}</div>`).join('')}</div>`;
 }
 
-function showDetail(id, { unit = null, action = null, why = null, onClose = null, extraKw = [], costUp = 0 } = {}) {
+function showDetail(id, { unit = null, action = null, why = null, onClose = null, extraKw = [], costUp = 0, buff = null } = {}) {
     const c = S.cards[id];
     S.sheetKind = 'detail';
     const kws = unit ? [...new Set([...unit.kw, ...c.keywords.filter(k => k === 'トリガー'), ...(unit.clone ? ['分身'] : [])])] : [...new Set([...c.keywords, ...extraKw])];
     const stats = c.type === '人'
-        ? (unit ? `攻撃 ${unit.atk} ・ 体力 ${unit.hp - unit.dmg}/${unit.hp}` : `攻撃 ${c.atk} ・ 体力 ${c.hp}`)
+        ? (unit ? `攻撃 ${unit.atk} ・ 体力 ${unit.hp - unit.dmg}/${unit.hp}` : buff ? `攻撃 ${c.atk + buff.atk} ・ 体力 ${c.hp + buff.hp}（手札で +${buff.atk}/+${buff.hp}）` : `攻撃 ${c.atk} ・ 体力 ${c.hp}`)
         : '術（使ったらすぐ効いて捨て札へ）';
     openSheet(`
       <div class="detail">
@@ -907,10 +931,10 @@ function showDetail(id, { unit = null, action = null, why = null, onClose = null
         ${action ? `<button class="btn primary" data-a="go">${esc(action.label)}</button>` : ''}
         <button class="btn" data-a="close">${onClose ? 'もどる' : '閉じる'}</button>
       </div>`, b => {
-        b.querySelector('.slot').replaceWith(cardFace(id, { unit, big: true, extraKw, costUp }));
+        b.querySelector('.slot').replaceWith(cardFace(id, { unit, big: true, extraKw, costUp, buff }));
         b.querySelector('[data-a=close]').onclick = () => { closeSheet(); if (onClose) onClose(); };
         if (action) b.querySelector('[data-a=go]').onclick = action.run;
-        wireCardLinks(b.querySelector('.fx'), () => showDetail(id, { unit, action, why, onClose, extraKw, costUp }));
+        wireCardLinks(b.querySelector('.fx'), () => showDetail(id, { unit, action, why, onClose, extraKw, costUp, buff }));
     });
     S.sheetBack = onClose;
 }
@@ -920,6 +944,7 @@ function showPending() {
     const c = S.cards[p.id];
     const doIt = c.type === '術' ? '使う' : '出す', canDo = c.type === '術' ? '使える' : '出せる';
     const fromDeck = p.source === 'castTop';
+    S.peek = false;
     S.sheetKind = 'pending';
     openSheet(`
       <h2>${fromDeck ? '山札から！' : 'トリガー！'}</h2>
@@ -935,8 +960,10 @@ function showPending() {
       <div class="row">
         ${p.canPlay ? `<button class="btn primary" data-a="go">タダで${doIt}</button>` : ''}
         ${p.canPlay && p.forced ? '' : '<button class="btn" data-a="keep">手札に入れる</button>'}
-      </div>`, b => {
+      </div>
+      <button class="btn ghost" data-a="peek">盤面を見る</button>`, b => {
         b.querySelector('.slot').replaceWith(cardFace(p.id, { big: true }));
+        b.querySelector('[data-a=peek]').onclick = () => { closeSheet(); S.peek = true; renderSelection(); };
         wireCardLinks(b.querySelector('.fx'), showPending);
         const keep = b.querySelector('[data-a=keep]');
         if (keep) keep.onclick = () => { closeSheet(); act({ type: 'tobidasu', play: false }); };
