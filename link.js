@@ -20,7 +20,7 @@
     };
     const rand = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
     // CPU の強さ（bot.js の level）と、名前の頭につける言葉。ふつうは何もつけない
-    const LEVEL_NAME = { easy: 'かんたん', normal: '', hard: 'バカ強い' };
+    const LEVEL_NAME = { easy: 'かんたん', normal: '', hard: 'バカ強い', cheat: 'チート' };
     const newId = () => Math.random().toString(36).slice(2, 12);
 
     function create() {

@@ -211,8 +211,9 @@ function sig(c) {
     return c.players.map(p => [p.mana, p.hand.map(h => h.uid).join('.'), p.territory.length, p.field.map(u => `${u.uid}:${u.atk}/${u.hp}-${u.dmg}${u.attacks || 0}${u.kw.length}`).join('|')].join('/')).join('#');
 }
 
-function hardPick(s, pi, acts) {
-    let bestFirst = { type: 'end' }, bestScore = afterOpponent(s, pi);
+/** このターンの行動の並びを探して、いちばん良い並びの最初の一手と、その点数を返す。opp はターンを終えたあとの読み方 */
+function hardPlan(s, pi, acts, opp = afterOpponent) {
+    let bestFirst = { type: 'end' }, bestScore = opp(s, pi);
     let frontier = [{ c: s, first: null }];
     const seen = new Set([sig(s)]);
     for (let depth = 0; depth < HARD_DEPTH && frontier.length; depth++) {
@@ -224,7 +225,7 @@ function hardPick(s, pi, acts) {
                 if (!E.apply(c, pi, a).ok) continue;
                 settle(c);
                 const first = node.first || a;
-                if (c.winner === pi) return first; // 勝てる並びがあれば迷わず
+                if (c.winner === pi) return { first, score: 10000 }; // 勝てる並びがあれば迷わず
                 if (c.winner !== null || c.active !== pi) continue;
                 const key = sig(c);
                 if (seen.has(key)) continue;
@@ -235,16 +236,86 @@ function hardPick(s, pi, acts) {
         cand.sort((x, y) => y.quick - x.quick);
         const top = cand.slice(0, HARD_BEAM * 2);
         for (const n of top) {
-            n.score = afterOpponent(n.c, pi);
+            n.score = opp(n.c, pi);
             if (n.score > bestScore + 0.01) { bestScore = n.score; bestFirst = n.first; }
         }
         top.sort((x, y) => y.score - x.score);
         frontier = top.slice(0, HARD_BEAM);
     }
-    return bestFirst;
+    return { first: bestFirst, score: bestScore };
+}
+function hardPick(s, pi, acts) { return hardPlan(s, pi, acts).first; }
+
+// ------------------------------------------------------------
+// チート: 理想の動きしかしない。ゲームの中の値を自分に都合よく書き換える（遊び用）。
+// 書き換えるのは CPU 自身の手札・山札と乱数だけ。相手の山札・シールド・手札には触らない（覗きもしない）
+//  引き … 自分のターンの最初に、手札を1枚ずつ「山札でいちばん都合のいいカード」とすり替える
+//  運   … ランダムで決まる効果は、何通りも振り直して一番いい目にしてから打つ
+//  読み … あとは「バカ強い」と同じ（このターンの並びを全部ためし、相手の殴り返しまで読む）
+// decide に渡した盤面そのもの（s）を書き換える。
+// （シールドに山札のトリガーを仕込む・相手の手札を覗いて読む、も試したが、バカ強いへの勝率が変わらなかったので外した。
+//   毎手すり替えても同じ。効いているのは引きのすり替え: 外すと 77%→57%）
+// ------------------------------------------------------------
+const CHEAT_ROLLS = envNum('CHEAT_ROLLS', 16);
+// 試験用: CHEAT_OFF=draw,hand,luck で、そのズルだけ外して強さを比べる
+const CHEAT_OFF = new Set(typeof process !== 'undefined' && process.env && process.env.CHEAT_OFF ? process.env.CHEAT_OFF.split(',') : []);
+
+/** 引き: 手札のすり替え（自分のターンの最初に1回）: 手札の1枚ずつを「山札でいちばん都合のいいカード」と取り替える。
+ *  hand ズルを外すと、引いたばかりの1枚だけを取り替える */
+function cheatDraw(s, pi) {
+    const p = s.players[pi];
+    if (!p.hand.length || !p.deck.length) return;
+    const slots = CHEAT_OFF.has('hand') ? [p.hand.length - 1] : p.hand.map((_, i) => i).reverse();
+    for (const i of slots) {
+        const card = p.hand[i];
+        if (card.ba || card.bh || (card.kw && card.kw.length) || card.cu || card.up) continue; // 手札で育った・変わった札はそのまま
+        let bestId = card.id, bestScore = -Infinity;
+        for (const id of new Set([card.id, ...p.deck])) {
+            const c = cloneState(s);
+            c.players[pi].hand[i] = { ...card, id };
+            const acts = legalActions(c, pi);
+            const score = acts.length ? hardPlan(c, pi, acts).score : afterOpponent(c, pi);
+            if (score > bestScore + 0.01) { bestScore = score; bestId = id; }
+        }
+        if (bestId === card.id) continue;
+        p.deck[p.deck.indexOf(bestId)] = card.id; // 手放したカードは、抜いたカードのあった場所へ戻す
+        card.id = bestId;
+    }
 }
 
-/** 次の一手。level: 'easy'（かんたん）| 'normal'（ふつう）| 'hard'（バカ強い）| 'random'（でたらめ。テスト用） */
+/** 運の振り直し: その手を打つ前の乱数を、いちばん都合のいい目が出るものに差し替える */
+function cheatLuck(s, pi, a) {
+    if (a.type === 'end') return;
+    let bestSeed = null, bestV = -Infinity;
+    for (let k = 0; k < CHEAT_ROLLS; k++) {
+        const seed = (Math.random() * 4294967296) >>> 0;
+        const c = cloneState(s);
+        c.rng = E.mulberry32(seed);
+        if (!E.apply(c, pi, a).ok) return;
+        settle(c);
+        const v = evaluate(c, pi);
+        if (v > bestV) { bestV = v; bestSeed = seed; }
+    }
+    if (bestSeed !== null) s.rng = E.mulberry32(bestSeed);
+}
+
+function cheatPick(s, pi, acts, isPending) {
+    if (isPending) {
+        const a = normalPick(s, pi, acts, true);
+        cheatLuck(s, pi, a);
+        return a;
+    }
+    if (s.active === pi && s.cheatTurn !== s.turn && !CHEAT_OFF.has('draw')) {
+        s.cheatTurn = s.turn;
+        cheatDraw(s, pi);
+        acts = legalActions(s, pi);
+    }
+    const a = hardPlan(s, pi, acts).first;
+    if (!CHEAT_OFF.has('luck')) cheatLuck(s, pi, a);
+    return a;
+}
+
+/** 次の一手。level: 'easy'（かんたん）| 'normal'（ふつう）| 'hard'（バカ強い）| 'cheat'（チート。s を書き換える）| 'random'（でたらめ。テスト用） */
 function decide(s, pi, level = 'normal') {
     const acts = legalActions(s, pi);
     const isPending = s.pending.length > 0;
@@ -256,6 +327,7 @@ function decide(s, pi, level = 'normal') {
     }
     if (level === 'easy') return easyPick(s, pi, acts, isPending);
     if (level === 'hard' && !isPending) return hardPick(s, pi, acts);
+    if (level === 'cheat') return cheatPick(s, pi, acts, isPending);
     return normalPick(s, pi, acts, isPending);
 }
 
