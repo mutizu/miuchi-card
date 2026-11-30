@@ -519,6 +519,11 @@ function runAction(s, ctx, a) {
                             emit(s, { t: 'stun', uid: u.uid });
                             break;
                         }
+                        case 'grantLW':
+                            // 効果で付けるラストワード（分身）。倒れたときに processDeaths で起きる
+                            u.extraLW = [...(u.extraLW || []), a.lw];
+                            emit(s, { t: 'grant', uid: u.uid, kw: '分身' });
+                            break;
                         case 'grant':
                             for (const kw of a.kws || [a.kw]) {
                                 if (!hasKw(u, kw)) u.kw.push(kw);
@@ -568,6 +573,12 @@ function processDeaths(s) {
         for (const u of dead) {
             if (u.combat && s.rules.battleDeathBreaks) breakTerritory(s, u.owner, 1, 'battle');
             if (!u.vanished) runTiming(s, u, '退場時');
+            // 効果で付いたラストワード（分身）: 同じカードの写しを1体出す。写しは分身を持たない
+            if (!u.vanished && !u.noLastWord && u.extraLW) {
+                for (const lw of u.extraLW) {
+                    if (lw === 'reviveSelf') runEffect(s, { side: u.owner, selfUid: u.uid, cardId: u.id, selfToken: !!u.token }, { name: '分身', timing: '退場時', actions: [{ op: 'reviveSelf' }] });
+                }
+            }
             if (s.winner !== null) return;
         }
     }
@@ -792,7 +803,7 @@ function attackPotential(s, u) {
 }
 
 function unitView(u, s) {
-    return { uid: u.uid, id: u.id, atk: u.atk, hp: u.hp, dmg: u.dmg, kw: u.kw.slice(), sick: u.sick, attacks: u.attacks, token: u.token, stun: u.stunTill != null, noLW: !!u.noLastWord, can: attackPotential(s, u) };
+    return { uid: u.uid, id: u.id, atk: u.atk, hp: u.hp, dmg: u.dmg, kw: u.kw.slice(), sick: u.sick, attacks: u.attacks, token: u.token, stun: u.stunTill != null, noLW: !!u.noLastWord, clone: (u.extraLW || []).length, can: attackPotential(s, u) };
 }
 
 function viewFor(s, me) {

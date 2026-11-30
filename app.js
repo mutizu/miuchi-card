@@ -500,7 +500,7 @@ function cardFace(id, { unit = null, cost = false, big = false, extraKw = [], co
         const a = el('div', 'badge atk' + (unit && atk > c.atk ? ' up' : ''), atk);
         const h = el('div', 'badge hp' + (unit && unit.dmg > 0 ? ' hurt' : '') + (unit && unit.hp > c.hp ? ' up' : ''), hp);
         e.append(a, h);
-        const kws = unit ? [...unit.kw, ...(unit.stun ? ['攻撃不能'] : []), ...(unit.noLW ? ['ラストワード無し'] : [])] : [...new Set([...c.keywords, ...extraKw])];
+        const kws = unit ? [...unit.kw, ...(unit.stun ? ['攻撃不能'] : []), ...(unit.noLW ? ['ラストワード無し'] : []), ...(unit.clone ? ['分身'] : [])] : [...new Set([...c.keywords, ...extraKw])];
         // 守護は文字の札でなく、上に盾のマークを出す（シャドバのように一目でわかるように）。場では文字の札は出さない
         const guard = kws.includes('守護');
         const tagKws = unit && guard ? kws.filter(k => k !== '守護') : kws;
@@ -885,7 +885,7 @@ function kwHelpHTML(kws, terms = []) {
 function showDetail(id, { unit = null, action = null, why = null, onClose = null, extraKw = [], costUp = 0 } = {}) {
     const c = S.cards[id];
     S.sheetKind = 'detail';
-    const kws = unit ? [...new Set([...unit.kw, ...c.keywords.filter(k => k === 'トリガー')])] : [...new Set([...c.keywords, ...extraKw])];
+    const kws = unit ? [...new Set([...unit.kw, ...c.keywords.filter(k => k === 'トリガー'), ...(unit.clone ? ['分身'] : [])])] : [...new Set([...c.keywords, ...extraKw])];
     const stats = c.type === '人'
         ? (unit ? `攻撃 ${unit.atk} ・ 体力 ${unit.hp - unit.dmg}/${unit.hp}` : `攻撃 ${c.atk} ・ 体力 ${c.hp}`)
         : '術（使ったらすぐ効いて捨て札へ）';
