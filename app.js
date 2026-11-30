@@ -1024,6 +1024,7 @@ function showRules() {
         <h3>準備</h3>
         <ul>
           <li>デッキは${size}枚。同じカードは${copies}枚まで。最初の画面の「デッキを組む」で自分で組める（そのスマホに保存）。組んでいないときは「おまかせデッキ」で遊ぶ</li>
+          <li>CPU は試合ごとに、テーマのちがうデッキを組んでくる（速攻・守り・トリガー・タイプ など。名前の横に出る）</li>
           <li>山札から${R.territory}枚を裏向きで「シールド」にし、${R.openingHand}枚が手札</li>
           <li>${R.firstTerritory != null && R.firstTerritory !== R.territory ? `先攻はシールド${R.firstTerritory}枚で、` : '先攻は'}最初のターンにカードを引かない。後攻は「おまけ」（0コストでマナ+1）を1枚もらう</li>
         </ul>

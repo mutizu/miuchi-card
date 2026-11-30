@@ -422,6 +422,84 @@ function deckProblem(ids, built, rules) {
     return null;
 }
 
+// ------------------------------------------------------------
+// CPU のデッキ。カードの中身（種類・コスト・キーワード・タイプ・効果）から、テーマごとに組む。
+// カードの名前はここに書かない（公開する JS に名前を出さないため）
+// ------------------------------------------------------------
+
+/** そのカードの効果でやること（選択・「Xが N 以上なら」の中も） */
+function cardOps(c) {
+    const acts = (c.effects || []).flatMap(e => (e.modes ? e.modes.flatMap(md => md.actions) : e.actions));
+    return acts.flatMap(a => (a.op === 'ifX' ? [a, a.inner] : [a]));
+}
+const REMOVAL = new Set(['damage', 'destroy', 'bounce', 'stun']);
+
+/** テーマの一覧。weight はそのカードの入れやすさ（10 以上はほぼ必ず2枚） */
+function cpuThemes(built) {
+    const { cards, pool } = built;
+    const C = id => cards[id];
+    const has = (c, k) => c.keywords.includes(k);
+    const starterBonus = c => (c.starter ? 2 : 0); // テーマに関係ない枠は、おまかせデッキのカードを選びやすく
+    const themes = [
+        { key: 'starter', label: 'おまかせ' },
+        { key: 'mix', label: 'ごちゃまぜ', weight: () => 1 },
+        {
+            key: 'aggro', label: '速攻', minUnits: 11, maxHigh: 2,
+            weight: c => c.type === '人'
+                ? 2 + (c.cost <= 2 ? 3 : c.cost <= 3 ? 1.5 : c.cost <= 4 ? 0.5 : 0.1) + (has(c, '疾走') || has(c, '突進') ? 3 : 0) + (has(c, '攻撃できない') ? -1.5 : 0)
+                : (c.cost <= 2 ? 1 : 0.3) + (cardOps(c).some(a => a.op === 'damage' || a.op === 'grant' || a.op === 'buff') ? 1 : 0),
+        },
+        {
+            key: 'control', label: '守り', minUnits: 8, maxHigh: 6,
+            weight: c => 1 + (has(c, '守護') ? 5 : 0) + (has(c, 'トリガー') ? 3 : 0) + (c.type === '人' && c.hp >= 5 ? 3 : 0)
+                + (cardOps(c).some(a => REMOVAL.has(a.op)) ? 3 : 0) + (cardOps(c).some(a => a.op === 'draw') ? 1.5 : 0)
+                + (has(c, '疾走') ? -0.5 : 0),
+        },
+        { key: 'trigger', label: 'トリガー', minUnits: 8, maxHigh: 6, weight: c => (has(c, 'トリガー') ? 12 : 1) },
+    ];
+    // タイプごと: そのタイプの人、そのタイプを数えるカード、そのタイプの人を出す・加えるカード
+    const tribes = [...new Set(pool.flatMap(id => C(id).tribes || []))];
+    for (const t of tribes) {
+        if (pool.filter(id => (C(id).tribes || []).includes(t)).length < 2) continue;
+        themes.push({
+            key: 'tribe:' + t, label: t, minUnits: 8, maxHigh: 5,
+            weight: c => {
+                if ((c.tribes || []).includes(t)) return 12;
+                if (c.xDef && c.xDef.match === t) return 4; // そのタイプを数えるカードは入りやすいくらい（芯にはしない）
+                const makes = cardOps(c).some(a => (a.op === 'summon' || a.op === 'addHand') && a.tokenId && (C(a.tokenId).tribes || []).includes(t));
+                return makes ? 6 : 1 + starterBonus(c);
+            },
+        });
+    }
+    return themes;
+}
+
+/** テーマに沿ってデッキを組む。rng は 0〜1 の乱数。決まり（枚数・同じカードの上限）は守る */
+function themedDeck(built, rules, theme, rng = Math.random) {
+    if (!theme.weight) return built.deck.slice();
+    const { cards, pool } = built;
+    const size = rules.deckSize, max = rules.maxCopies;
+    const minUnits = theme.minUnits || 9, maxHigh = theme.maxHigh ?? 5; // 人の最低枚数・コスト6以上の上限
+    const count = {}, deck = [];
+    const units = () => deck.filter(id => cards[id].type === '人').length;
+    const high = () => deck.filter(id => cards[id].cost >= 6).length;
+    const ok = id => (count[id] || 0) < max && !(cards[id].cost >= 6 && high() >= maxHigh);
+    const add = id => { deck.push(id); count[id] = (count[id] || 0) + 1; };
+    // 芯になるカード（重み 10 以上）は先に2枚ずつ。多すぎたら半分まで
+    const core = pool.filter(id => theme.weight(cards[id]) >= 10);
+    for (const id of core.sort(() => rng() - 0.5)) for (let i = 0; i < max && deck.length < size / 2 && ok(id); i++) add(id);
+    for (let guard = 0; deck.length < size && guard < 1000; guard++) {
+        const needUnits = minUnits - units() >= size - deck.length; // 残りは人でないと人が足りない
+        const cand = pool.filter(id => ok(id) && (!needUnits || cards[id].type === '人'));
+        if (!cand.length) break;
+        const ws = cand.map(id => Math.max(0.05, theme.weight(cards[id])));
+        let r = rng() * ws.reduce((a, b) => a + b, 0), i = 0;
+        while (i < cand.length - 1 && (r -= ws[i]) > 0) i++;
+        add(cand[i]);
+    }
+    return deck.length === size ? deck : built.deck.slice();
+}
+
 /** 画面に送る形（効果の内部表現は送らない） */
 function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(name)}`) {
     const out = {};
@@ -440,6 +518,6 @@ function cardsForClient(cards, imageUrl = name => `/photos/${encodeURIComponent(
     return out;
 }
 
-const API = { loadCards, buildCards, deckProblem, cardsForClient, parseCSV, parseEffects, KEYWORDS, KEYWORD_HELP };
+const API = { loadCards, buildCards, deckProblem, cardsForClient, parseCSV, parseEffects, cpuThemes, themedDeck, KEYWORDS, KEYWORD_HELP };
 if (IS_NODE) module.exports = API; else window.MiuchiCards = API;
 })();

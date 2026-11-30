@@ -85,8 +85,21 @@
                 const d = seat && seat.deck;
                 return d && !MiuchiCards.deckProblem(d, ctx.cards, E.RULES) ? d : ctx.cards.deck;
             }
+            // CPU は試合ごとにテーマを選んでデッキを組む（前の試合と同じテーマは避ける）。名前にテーマを出す
+            function pickCpuDecks() {
+                for (const seat of room.seats) {
+                    if (!seat || !seat.bot) continue;
+                    const all = MiuchiCards.cpuThemes(ctx.cards);
+                    const themes = all.filter(t => t.key !== seat.theme);
+                    const t = themes[rand(themes.length)] || all[0];
+                    seat.theme = t.key;
+                    seat.deck = MiuchiCards.themedDeck(ctx.cards, E.RULES, t, () => rand(2 ** 30) / 2 ** 30);
+                    seat.name = `CPU（${t.label}）`;
+                }
+            }
             function startGame() {
                 room.rematch.clear();
+                pickCpuDecks();
                 const first = room.nextFirst;
                 room.nextFirst = 1 - first;
                 room.game = E.createGame({
