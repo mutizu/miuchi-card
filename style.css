@@ -146,7 +146,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .badge.hp.hurt { background: #fff; color: var(--hp); border-color: var(--hp); }
 .badge.up { box-shadow: 0 0 0 1px var(--ok); }
 .badge.cost.taxed { background: var(--hp); } /* 「手札のコスト+N」がかかっている */
-.badge.cost.enh { background: #c98a12; } /* エンハンスで払う数 */
+.badge.cost.enh { background: #ff8a00; } /* エンハンスで払う数 */
 /* 手札のコスト+N の印。バーの幅を食わないよう、数字の下（自分のバーは上）に浮かせる */
 .pbar .stat, .pbar .mana { position: relative; }
 .pbar .costup { position: absolute; left: 50%; transform: translateX(-50%); z-index: 5; pointer-events: none; white-space: nowrap; font-size: 10px; font-weight: 800; color: #fff; background: var(--hp); border-radius: 8px; padding: 1px 6px; }
@@ -353,6 +353,7 @@ select { font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid va
   background: var(--accent); color: #fff; font-weight: 800; font-size: 13px;
   padding: 2px 8px; border-radius: 999px; border: 2px solid #fff; white-space: nowrap;
 }
+.xtag.enhtag { background: #ff8a00; font-size: 11px; padding: 1px 6px; }
 /* 手札の1枚を選ぶとき: 選べる札は緑の枠で浮かせる（出せる札の青と混ぜない） */
 .hand .card.targetable { box-shadow: 0 0 0 3px var(--ok) !important; border-color: var(--ok) !important; transform: translateY(-6px); }
 
@@ -367,6 +368,15 @@ select { font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid va
 
 /* 条件を満たしている手札: 場の突進の人と同じ黄色で光る（選んでいる最中の緑の枠が優先） */
 .hand .card.met:not(.targetable) { border-color: #e3a008 !important; box-shadow: 0 0 0 3px #e3a008, 0 0 14px 4px rgba(227, 160, 8, .55) !important; }
+/* エンハンスできる手札: オレンジの光が脈打つ（条件の黄色と見分けがつくように） */
+.hand .card.enhready:not(.targetable) { border-color: #ff8a00 !important; animation: enh-pulse 1.1s ease-in-out infinite; }
+.hand .card.enhready .badge.cost { animation: enh-cost 1.1s ease-in-out infinite; }
+@keyframes enh-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px #ff8a00, 0 0 8px 2px rgba(255, 138, 0, .45); }
+  50% { box-shadow: 0 0 0 3px #ffc23d, 0 0 22px 9px rgba(255, 170, 30, .85); }
+}
+@keyframes enh-cost { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+.hand .card.enhready.shine { animation: shan .9s ease-out, enh-pulse 1.1s ease-in-out .9s infinite; }
 /* 条件を満たした瞬間の「シャン」: ふくらんで、光の筋が走る */
 .art { overflow: hidden; }
 .hand .card.shine { animation: shan .9s ease-out; z-index: 5; }

@@ -595,7 +595,7 @@ function render() {
         if (myTurn && c.enh) {
             const b = e.querySelector('.badge.cost');
             if (b) { b.textContent = c.enh; b.classList.add('enh'); }
-            e.appendChild(el('div', 'xtag', 'エンハンス'));
+            e.appendChild(el('div', 'xtag enhtag', 'エンハンス'));
         }
         if (P.hand.length > 5 && i === perRow) hand.appendChild(el('div', 'break'));
         if (myTurn && c.uid in v.hints.play) e.classList.add('playable');
@@ -607,7 +607,8 @@ function render() {
         const up = S.cards[c.id]?.upgrade;
         if (up) e.appendChild(el('div', 'xtag', `${Math.min(P.entered || 0, up.n)}/${up.n}`));
         // 条件を満たしている手札は黄色く光る（変わったカード、「Xが N 以上なら」を満たしたカード）
-        if (conditionMet(c)) { e.classList.add('met'); metNow.add(c.uid); }
+        // エンハンスできる札は、条件の黄色とは別に、オレンジでじわじわ脈打つ光にする
+        if (conditionMet(c)) { e.classList.add(myTurn && c.enh ? 'enhready' : 'met'); metNow.add(c.uid); }
         e.onclick = () => onHandTap(c);
         hand.appendChild(e);
     });
@@ -746,7 +747,7 @@ function onHandTap(c) {
         costUp: c.cu || 0,
         why,
         action: playable ? {
-            label: c.enh ? `エンハンスで${S.cards[c.id].type === '術' ? '使う' : '出す'}（${c.enh}マナ）` : S.cards[c.id].type === '術' ? '使う' : '出す',
+            label: c.enh ? `エンハンスで${S.cards[c.id].type === '術' ? '使う' : '出す'}（${c.enh}コスト）` : S.cards[c.id].type === '術' ? '使う' : '出す',
             run: () => {
                 closeSheet();
                 const t = v.hints.play[c.uid];
@@ -889,7 +890,7 @@ const TERM_HELP = [
     ['リリース', '（リリース2なら）自分の捨て札から、コストが2以下の人を1体場に出す。コストの大きい人から選ばれる（同じならランダム）。出しても登場時は起きない'],
     ['リアニメイト', 'リリースと同じ。（リアニメイト5なら）自分の捨て札から、コストが5以下の人を1体場に出す。コストの大きい人から選ばれる（同じならランダム）。出しても登場時は起きない'],
     ['ラストワード', 'この人が倒れたときに起きる'],
-    ['エンハンス', '（エンハンス3なら）使うときにマナが3以上あれば、自動で3マナ払って強い方の効果になる。手札で光って、コストの丸がエンハンスの数になる'],
+    ['エンハンス', 'エンハンスNなら、マナがN以上あるときはNコストで出て、追加の効果や強くなった効果が働く。エンハンスするかどうかは選べない。エンハンスできる手札はオレンジに光って、コストの丸がNになる'],
     ['手札で働く', '手札にある間だけ働く効果。場に出したら、育ったぶんの攻撃・体力のまま出る'],
     ['除外', '捨て札にも行かずに、その試合から消える（消えたカードは両方に見える）'],
     ['消滅', '場から消える。ラストワードは起きず、捨て札にも行かない（除外に入る）'],
