@@ -299,6 +299,8 @@ function noteEvent(e, view) {
         case 'exile': line = `${W(e.side)}の手札から${R(e.id)}が除外された`; break;
         case 'addHand': line = `${W(e.side)}の手札に${R(e.id)}が加わった`; break;
         case 'buffHand': line = e.side === me && e.id ? `手札の${R(e.id)}が +${e.atk}/+${e.hp}` : null; break;
+        case 'lose': line = S.uidCard[e.uid] ? `${R(S.uidCard[e.uid])}の${esc(e.kw)}が解けた` : null; break;
+        case 'deckBuff': line = `${W(e.side)}の山札の人が +${e.atk}/+${e.hp}`; break;
         case 'draw': line = !e.search ? null : e.side === me && e.id ? `山札から${R(e.id)}を手札に加えた` : `${W(e.side)}が山札からカードを1枚手札に加えた`; break;
         case 'searchMiss': line = `山札にタイプ「${esc(e.tribe)}」のカードが無かった`; break;
         case 'upgrade': line = null; break; // ログには出さない（手札で光るだけ）
@@ -436,6 +438,8 @@ async function playEvents(events, view, lines = []) {
             case 'heal': floatAt(uidEl(e.uid), `+${e.n}`, 'heal'); await sleep(150); break;
             case 'buff': floatAt(uidEl(e.uid), `${e.da >= 0 ? '+' : ''}${e.da}/${e.dh >= 0 ? '+' : ''}${e.dh}`, 'heal'); await sleep(150); break;
             case 'grant': floatAt(uidEl(e.uid), e.kw, 'name'); await sleep(150); break;
+            case 'lose': floatAt(uidEl(e.uid), `${e.kw}が解けた`, 'name'); await sleep(150); break;
+            case 'deckBuff': toast(`${e.side === me ? 'あなた' : '相手'}の山札の人が +${e.atk}/+${e.hp}（合計 +${e.total.atk}/+${e.total.hp}）`); await sleep(300); break;
             case 'buffHand': if (e.side === me && e.uid) { floatAt(document.querySelector(`#hand [data-hand="${e.uid}"]`), `+${e.atk}/+${e.hp}`, 'name'); await sleep(200); } break;
             case 'stun': floatAt(uidEl(e.uid), '攻撃不能', 'name'); await sleep(150); break;
             case 'costUp': if (e.count) { floatAt(sideBar(e.side), `手札コスト+${e.n}`, 'name'); await sleep(300); } break;
@@ -516,6 +520,8 @@ function cardFace(id, { unit = null, cost = false, big = false, extraKw = [], co
             for (const k of tagKws) tags.appendChild(el('span', '', esc(k)));
             e.appendChild(tags);
         }
+        // 潜伏の人は、場では透けて見える
+        if (unit && kws.includes('潜伏')) e.classList.add('stealth');
         if (guard) {
             e.classList.add('guard');
             e.appendChild(el('div', 'shieldmark', SHIELD_SVG));
@@ -554,10 +560,12 @@ function render() {
     $('#oppName').textContent = O.name;
     $('#oppTerr').textContent = O.territory; renderPips($('#oppTerrPips'), O.territory);
     $('#oppHand').textContent = O.hand;
-    $('#oppDeck').textContent = O.deck;
+    // 山札の人が育っていたら（「自分の山札の人全てを+1/+1」）、枚数の横に出す
+    const deckText = (el2, pl) => { el2.innerHTML = `${pl.deck}${pl.deckBuff ? `<small class="dbuff">+${pl.deckBuff.atk}/+${pl.deckBuff.hp}</small>` : ''}`; };
+    deckText($('#oppDeck'), O);
     $('#oppMana').textContent = `${O.mana}/${O.maxMana}`;
     $('#myTerr').textContent = P.territory; renderPips($('#myTerrPips'), P.territory);
-    $('#myDeck').textContent = P.deck;
+    deckText($('#myDeck'), P);
     $('#myMana').textContent = `${P.mana}/${P.maxMana}`;
     // 「手札のコスト+N」がかかっているあいだの印
     for (const [sel, X] of [['#oppCostUp', O], ['#myCostUp', P]]) { $(sel).textContent = `コスト+${X.costUp || 0}`; $(sel).classList.toggle('hidden', !X.costUp); }

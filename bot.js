@@ -32,6 +32,7 @@ function unitValue(u) {
     let v = u.atk + E.hpLeft(u);
     if (u.kw.includes('守護')) v += 1;
     if (u.kw.includes('必殺')) v += 2;
+    if (u.kw.includes('潜伏')) v += 1;
     if (u.kw.includes('2回攻撃')) v += u.atk;
     if (u.stunTill != null) v -= u.atk * 0.8; // しばらく殴ってこない
     if (u.extraLW && u.extraLW.length) v += (u.atk + u.hp) * 0.6; // 分身: 倒れてももう1体出てくる

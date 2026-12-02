@@ -187,11 +187,19 @@ function addToHand(s, pi, id, from) {
     return card;
 }
 
+/** 山札から出た人に、山札で育ったぶん（「自分の山札の人全てを+1/+1」）を足す。card は手札の札か場の人 */
+function deckBuffTo(s, p, card) {
+    if (!p.deckBuff || !card || def(s, card.id).type !== '人') return;
+    if ('dmg' in card) { card.atk += p.deckBuff.atk; card.hp += p.deckBuff.hp; }
+    else { card.ba = (card.ba || 0) + p.deckBuff.atk; card.bh = (card.bh || 0) + p.deckBuff.hp; }
+}
+
 function drawCard(s, pi, from = 'deck') {
     const p = s.players[pi];
     if (!p.deck.length) return false;
     const id = p.deck.shift();
     const card = addToHand(s, pi, id, 'deck');
+    deckBuffTo(s, p, card);
     if (card) emit(s, { t: 'draw', side: pi, id, uid: card.uid, secret: true });
     return true;
 }
@@ -298,7 +306,12 @@ function candidates(s, ctxSide, sel, selfUid) {
     if (sel.side === 'opp' || sel.side === 'any') list.push(...s.players[other(ctxSide)].field);
     if (sel.exSelf) list = list.filter(u => u.uid !== selfUid);
     if (sel.kw) list = list.filter(u => sel.kw.every(k => hasKw(u, k))); // 「守護を持つ人」など
-    return list.filter(u => hpLeft(u) > 0);
+    // 潜伏: 相手の効果で「選ぶ」ときは選べない（ランダムや全員には当たる）
+    if (sel.mode === 'choose') list = list.filter(u => u.owner === ctxSide || !hasKw(u, '潜伏'));
+    list = list.filter(u => hpLeft(u) > 0);
+    // 「攻撃力最大の人から」: その中で攻撃力がいちばん高い人たちだけ
+    if (sel.maxAtk && list.length) { const top = Math.max(...list.map(u => u.atk)); list = list.filter(u => u.atk === top); }
+    return list;
 }
 
 /** そのカードの X。カードに「X＝この試合で自分の場に出たタイプ〇〇の人の数」があればそれ、なければこのターンに使ったカードの枚数（最低1） */
@@ -404,6 +417,7 @@ function runAction(s, ctx, a) {
                 // 山札の一番上をめくって、人なら出す・術なら使う（どちらもタダ）。対象や選択は本人が選ぶ
                 if (!p.deck.length) break;
                 const card = { uid: s.seq++, id: p.deck.shift() };
+                deckBuffTo(s, p, card);
                 p.hand.push(card);
                 emit(s, { t: 'reveal', side: ctx.side, id: card.id, uid: card.uid });
                 s.pending.push({ side: ctx.side, type: 'tobidasu', uid: card.uid, forced: true, source: 'castTop' });
@@ -481,6 +495,7 @@ function runAction(s, ctx, a) {
                     const id = pool[Math.floor(s.rng() * pool.length)];
                     p.deck.splice(p.deck.indexOf(id), 1);
                     const card = addToHand(s, ctx.side, id, 'deck');
+                    deckBuffTo(s, p, card);
                     if (card) { (ctx.added = ctx.added || []).push(card); emit(s, { t: 'draw', side: ctx.side, id, uid: card.uid, secret: true, search: true }); }
                 }
                 break;
@@ -496,6 +511,7 @@ function runAction(s, ctx, a) {
                     const id = pool[Math.floor(s.rng() * pool.length)];
                     p.deck.splice(p.deck.indexOf(id), 1);
                     const u = makeUnit(s, ctx.side, id);
+                    deckBuffTo(s, p, u);
                     p.field.push(u);
                     noteEntered(s, p, u);
                     (ctx.summoned = ctx.summoned || []).push(u);
@@ -517,6 +533,11 @@ function runAction(s, ctx, a) {
                 // このターンが終わったら、もう一度自分のターン
                 p.extraTurns = (p.extraTurns || 0) + 1;
                 emit(s, { t: 'extraturnReady', side: ctx.side });
+                break;
+            case 'deckBuff':
+                // 今山札にある人が育つ（山札から出たときに足す）。相手にも見える
+                p.deckBuff = { atk: (p.deckBuff ? p.deckBuff.atk : 0) + a.atk, hp: (p.deckBuff ? p.deckBuff.hp : 0) + a.hp };
+                emit(s, { t: 'deckBuff', side: ctx.side, atk: a.atk, hp: a.hp, total: { ...p.deckBuff } });
                 break;
             case 'copySelf': {
                 // 「これのコピーを出す」: 場にいるこの人と同じ攻撃・体力・能力の写し。写しの登場時は起きない。倒れたら消える
@@ -672,7 +693,7 @@ function attackTargets(s, u) {
     if (u.stunTill != null) return [];
     const enemy = s.players[other(u.owner)];
     // 威圧持ちは人からは攻撃されない（守護も持っていたら威圧が優先で、壁にならない）
-    const open = enemy.field.filter(x => !hasKw(x, '威圧'));
+    const open = enemy.field.filter(x => !hasKw(x, '威圧') && !hasKw(x, '潜伏')); // 潜伏の人は攻撃されない
     if (!open.length) return canAttack(u, true) ? ['face'] : [];
     if (!canAttack(u, false)) return [];
     const guards = hasKw(u, '守護無視') ? [] : open.filter(x => hasKw(x, '守護'));
@@ -740,7 +761,12 @@ function attack(s, pi, u, target) {
     if (s.winner !== null) return;
     if (!findUnit(s, u.uid)) return; // 攻撃時の効果で自分が倒れた
 
+    // 潜伏: 攻撃してダメージを与えたら解ける（直接攻撃でシールドを割ったときも）
+    const unhide = () => {
+        if (u.atk > 0 && hasKw(u, '潜伏')) { u.kw = u.kw.filter(k => k !== '潜伏'); emit(s, { t: 'lose', uid: u.uid, kw: '潜伏' }); }
+    };
     if (target === 'face') {
+        unhide();
         if (!enemy.territory.length) { endGame(s, pi, 'direct'); return; }
         breakTerritory(s, enemyIdx, 1, 'direct');
         return;
@@ -749,6 +775,7 @@ function attack(s, pi, u, target) {
     if (!t || hpLeft(t) <= 0) return; // 攻撃時の効果で先に倒れた
     t.combat = true; u.combat = true;
     const ua = u.atk, ta = t.atk;
+    unhide();
     damage(s, t, ua, u.uid);
     damage(s, u, ta, t.uid);
     if (ua > 0 && hasKw(u, '必殺')) t.destroyed = true;
@@ -888,6 +915,7 @@ function viewFor(s, me) {
             name: p.name,
             territory: p.territory.length,
             deck: p.deck.length,
+            deckBuff: p.deckBuff || null,
             grave: p.grave.slice(),
             exile: (p.exile || []).slice(),
             hand: i === me ? p.hand.map(c => ({ uid: c.uid, id: c.id, kw: c.kw || [], up: !!c.up, cu: c.cu ? c.cu.n : 0, enh: i === s.active ? enhanceCost(s, p, c) : 0, ba: c.ba || 0, bh: c.bh || 0 })) : p.hand.length,
